@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { render } from 'svelte/server';
 import { requirePermission } from '$lib/server/permissions.js';
-import { pool, useD1 } from '$lib/server/postgres.js';
+import { isD1, pool } from '$lib/server/postgres.js';
 import Report from './Report.svelte';
 
 const bangkok = { timeZone: 'Asia/Bangkok' };
@@ -18,9 +18,10 @@ export async function GET({ locals, url }) {
   const start = new Date(day + 'T00:00:00+07:00');
   const end = new Date(start.getTime() + 86400000);
   // Imported and D1-native timestamps use different text formats. Compare instants.
-  const timestamp = useD1 ? 'julianday(t.created_at)' : 't.created_at';
-  const lower = useD1 ? 'julianday($2)' : '$2';
-  const upper = useD1 ? 'julianday($3)' : '$3';
+  const d1Mode = isD1();
+  const timestamp = d1Mode ? 'julianday(t.created_at)' : 't.created_at';
+  const lower = d1Mode ? 'julianday($2)' : '$2';
+  const upper = d1Mode ? 'julianday($3)' : '$3';
   const [stock, adjustments] = await Promise.all([
     pool.query(`SELECT d.name, d.unit, i.lot_no, i.expiry_date, i.qty FROM items i
       JOIN drugs d ON d.id=i.drug_id WHERE i.location_id=$1 AND i.status='active' AND i.qty>0

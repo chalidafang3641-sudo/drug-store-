@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { pingDatabase } from '../src/lib/server/keepalive.js';
 import { pool } from '../src/lib/server/postgres.js';
 

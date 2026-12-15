@@ -1,9 +1,7 @@
-import fs from 'node:fs/promises';
 import { daysUntilExpiry } from './expiry-date.js';
-import path from 'node:path';
-import { put } from '@vercel/blob';
 import { pool } from './postgres.js';
-import { PUBLIC_BASE_URL, uploadDir } from './api-runtime.js';
+import { isHosted, publicBaseUrl } from './api-runtime.js';
+import { imageBucket, runtimeVar } from './platform.js';
 
 export function itemSelectSql(where) {
   return `SELECT i.*, d.code_id AS drug_code_id, d.name AS drug_name, d.image_file_id,
@@ -128,8 +126,19 @@ export async function saveUpload(base64, filename = '', prefix = 'file') {
   const id = `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}${ext}`;
   const bytes = Buffer.from(body, 'base64');
 
-  const blobToken = process.env.drugs_READ_WRITE_TOKEN || process.env.BLOB_READ_WRITE_TOKEN;
+  const r2 = imageBucket();
+  if (r2) {
+    const bucket = prefix === 'logo' ? 'branding' : 'drug-images';
+    const key = `drugstore-images/${bucket}/${prefix}/${id}`;
+    await r2.put(key, bytes, {
+      httpMetadata: { contentType: mimeForExt(ext) }
+    });
+    return { id: `/api/images/${key.split('/').map(encodeURIComponent).join('/')}` };
+  }
+
+  const blobToken = runtimeVar('drugs_READ_WRITE_TOKEN') || runtimeVar('BLOB_READ_WRITE_TOKEN');
   if (blobToken) {
+    const { put } = await import('@vercel/blob');
     const bucket = prefix === 'logo' ? 'branding' : 'drug-images';
     const blob = await put(`drugstore-images/${bucket}/${prefix}/${id}`, bytes, {
       access: 'private',
@@ -141,10 +150,16 @@ export async function saveUpload(base64, filename = '', prefix = 'file') {
     return { id: `/api/images/${blob.pathname.split('/').map(encodeURIComponent).join('/')}` };
   }
 
-  if (process.env.VERCEL === '1' || process.env.VERCEL_ENV) {
-    throw new Error('ยังไม่ได้ตั้งค่า Vercel Blob สำหรับอัปโหลดรูป');
+  if (isHosted()) {
+    throw new Error('ยังไม่ได้ตั้งค่า Vercel Blob หรือ Cloudflare R2 สำหรับอัปโหลดรูป');
   }
 
+  const [{ default: fs }, { default: path }, { fileURLToPath }] = await Promise.all([
+    import(/* @vite-ignore */ 'node:fs/promises'),
+    import(/* @vite-ignore */ 'node:path'),
+    import(/* @vite-ignore */ 'node:url')
+  ]);
+  const uploadDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../uploads');
   await fs.mkdir(uploadDir, { recursive: true });
   await fs.writeFile(path.join(uploadDir, id), bytes);
   return { id };
@@ -154,7 +169,7 @@ export function fileUrl(id) {
   if (!id) return '';
   if (id.startsWith('/api/images/drugstore-images/')) return id;
   if (/^https?:\/\//.test(id)) return id;
-  return `${PUBLIC_BASE_URL}/uploads/${encodeURIComponent(id)}`;
+  return `${publicBaseUrl()}/uploads/${encodeURIComponent(id)}`;
 }
 
 export function daysTo(value, now = new Date()) {
@@ -199,7 +214,8 @@ export async function rollbackResult(client, result) {
 }
 
 function extensionFor(filename, mime) {
-  const ext = path.extname(String(filename || '')).toLowerCase();
+  const match = String(filename || '').toLowerCase().match(/(\.[a-z0-9]+)$/);
+  const ext = match ? match[1] : '';
   if (['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) return ext;
   if (mime === 'image/jpeg') return '.jpg';
   if (mime === 'image/webp') return '.webp';

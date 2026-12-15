@@ -1,5 +1,5 @@
 import { expirySelection } from '$lib/server/expiry-selection.js';
-import writeXlsxFile from 'write-excel-file/node';
+import writeXlsxFile from 'write-excel-file';
 import { requirePermission } from '$lib/server/permissions.js';
 import { handleApiPayload } from '$lib/server/api.js';
 
@@ -145,11 +145,11 @@ export async function GET({ locals, url }) {
         { type: Number, value: item.qty }
       ]));
     }
-    const buffer = await writeXlsxFile(sheet, {
-      buffer: true, sheet: 'รายงานยาหมดอายุ',
+    const blob = await writeXlsxFile(sheet, {
+      sheet: 'รายงานยาหมดอายุ',
       columns: [10, 46, 22, 18, 16, 14].map(width => ({ width }))
     });
-    return new Response(new Uint8Array(buffer), { headers: {
+    return new Response(new Uint8Array(await blob.arrayBuffer()), { headers: {
       'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'content-disposition': 'attachment; filename="expiry-report.xlsx"',
       'cache-control': 'private, no-store'

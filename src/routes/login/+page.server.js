@@ -8,7 +8,7 @@ export async function load({ locals }) {
 }
 
 export const actions = {
-  default: async ({ request, cookies }) => {
+  default: async ({ request, cookies, url }) => {
     const form = await request.formData();
     const username = String(form.get('username') || '').trim();
     const password = String(form.get('password') || '');
@@ -22,7 +22,7 @@ export const actions = {
       path: '/',
       httpOnly: true,
       sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
+      secure: url.protocol === 'https:',
       maxAge: 60 * 60 * 8
     });
 

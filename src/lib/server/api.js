@@ -22,7 +22,7 @@ import {
 } from './api-helpers.js';
 import { apiLogin, apiLogout, guard, publicUser, ROLES } from './api-auth.js';
 import { apiBranding, apiGetConfig, apiSaveConfig, configOut, readConfig } from './api-config.js';
-import { pool, useD1 } from './postgres.js';
+import { isD1, pool } from './postgres.js';
 import { notificationScheduleStatus } from './notification-schedule-sync.js';
 
 export async function handleApiPayload(payload = {}) {
@@ -126,7 +126,7 @@ async function apiDeleteLocation(id) {
 
 async function apiReorderLocations(ids = []) {
   if (!Array.isArray(ids) || !ids.length) return { status: 'error', message: 'ไม่มีข้อมูลลำดับ' };
-  if (useD1) {
+  if (isD1()) {
     await pool.query('UPDATE locations SET sort_order=(SELECT key+1 FROM json_each($1) WHERE value=locations.code_id ORDER BY key DESC LIMIT 1) WHERE code_id IN (SELECT value FROM json_each($1))',[ids]);
     return {status:'success',message:'จัดลำดับแล้ว'};
   }
@@ -147,7 +147,7 @@ async function apiReorderLocations(ids = []) {
 }
 
 async function apiSetDefaultReceive(id) {
-  if (useD1) {
+  if (isD1()) {
     await pool.query('INSERT INTO default_location_command(code) VALUES ($1)',[id]);
     return {status:'success',message:'ตั้งจุดเริ่มต้นรับเข้าแล้ว'};
   }
@@ -260,7 +260,7 @@ async function apiFindDrugByCode(code) {
 }
 
 async function apiReceiveItem(p, user) {
-  if (useD1) {
+  if (isD1()) {
     const params = [String(p.drug_id), String(p.location_id), Number(p.qty), String(p.lot_no || '').trim(), String(p.expiry_date || '').trim(), user.username, String(p.note || '').trim()];
     if (!Number.isSafeInteger(params[2]) || params[2] <= 0 || !params[4]) return { status: 'error', message: 'ตรวจสอบจำนวนและวันหมดอายุ' };
     try {
@@ -339,11 +339,12 @@ async function apiReceiveItem(p, user) {
 export async function apiGetDashboard(options = {}, previousVersion = null) {
   const client = await pool.connect();
   try {
-    const versionColumns = useD1 ? ", (SELECT revision FROM dashboard_revision WHERE id = 1) AS revision, date('now','+7 hours') AS today" : '';
+    const d1Mode = isD1();
+    const versionColumns = d1Mode ? ", (SELECT revision FROM dashboard_revision WHERE id = 1) AS revision, date('now','+7 hours') AS today" : '';
     const { rows: [c] } = await client.query(
       `SELECT expiry_critical_days, expiry_high_days, expiry_medium_days ${versionColumns} FROM app_config WHERE id = TRUE`
     );
-    const version = useD1 ? [c.revision, c.today, c.expiry_critical_days, c.expiry_high_days, c.expiry_medium_days, options.filter || 'all'].join(':') : null;
+    const version = d1Mode ? [c.revision, c.today, c.expiry_critical_days, c.expiry_high_days, c.expiry_medium_days, options.filter || 'all'].join(':') : null;
     const baseWhere = "i.status = 'active' AND i.qty > 0";
     const { where, params } = expirySelection(options.filter, c);
     const size = [10, 25, 50, 100].includes(Number(options.size)) ? Number(options.size) : 50;
@@ -480,7 +481,7 @@ async function apiAdjustItem(p, user) {
   if (!/^\d+$/.test(String(p.actual_qty ?? '').trim()) || !Number.isSafeInteger(Number(p.actual_qty))) {
     return { status: 'error', message: 'กรุณากรอกจำนวนเต็มตั้งแต่ 0 ขึ้นไป' };
   }
-  if (useD1) return reduceStockD1(p,user,'adjust');
+  if (isD1()) return reduceStockD1(p,user,'adjust');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -517,7 +518,7 @@ async function apiAdjustItem(p, user) {
 }
 
 async function moveStock(p, user, type) {
-  if (useD1 && type === 'exchange') {
+  if (isD1() && type === 'exchange') {
     const qty = Number(p.qty);
     if (!Number.isSafeInteger(qty) || qty <= 0) return {status:'error',message:'จำนวนไม่ถูกต้อง'};
     try {
@@ -525,7 +526,7 @@ async function moveStock(p, user, type) {
       return {status:'success',message:'ย้ายสต็อกแล้ว'};
     } catch { return {status:'error',message:'โอนไม่สำเร็จ ตรวจสอบจำนวนและสถานที่ปลายทาง'}; }
   }
-  if (useD1 && type==='dispose') return reduceStockD1(p,user,'dispose');
+  if (isD1() && type==='dispose') return reduceStockD1(p,user,'dispose');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

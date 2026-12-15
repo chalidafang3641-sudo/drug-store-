@@ -1,5 +1,16 @@
-import { get, BlobNotFoundError } from '@vercel/blob';
 import './api-runtime.js';
+import { imageBucket, runtimeVar } from './platform.js';
+
+const IMAGE_CONTENT_TYPE = /^image\/(png|jpeg|webp|svg\+xml)(;|$)/i;
+
+function imageHeaders(contentType) {
+  return {
+    'Content-Type': contentType,
+    'Cache-Control': 'public, max-age=86400',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "sandbox; default-src 'none'"
+  };
+}
 
 // Only the application's formerly public image namespace can be served here.
 export async function serveBlobImage(pathname) {
@@ -8,25 +19,41 @@ export async function serveBlobImage(pathname) {
       pathname.split('/').some((part) => part === '..' || part === '.')) {
     return new Response('Not found', { status: 404 });
   }
-  const token = process.env.drugs_READ_WRITE_TOKEN || process.env.BLOB_READ_WRITE_TOKEN;
+
+  const r2 = imageBucket();
+  if (r2) {
+    try {
+      const object = await r2.get(pathname);
+      if (!object) return new Response('Not found', { status: 404 });
+      const contentType = object.httpMetadata?.contentType || '';
+      if (!IMAGE_CONTENT_TYPE.test(contentType)) {
+        await object.body?.cancel?.();
+        return new Response('Not found', { status: 404 });
+      }
+      return new Response(object.body, { headers: imageHeaders(contentType) });
+    } catch (error) {
+      console.error('R2 image read failed:', error instanceof Error ? error.name : 'Unknown error');
+      return new Response('Image storage unavailable', { status: 502 });
+    }
+  }
+
+  const token = runtimeVar('drugs_READ_WRITE_TOKEN') || runtimeVar('BLOB_READ_WRITE_TOKEN');
   if (!token) return new Response('Image storage unavailable', { status: 503 });
   try {
-    const result = await get(pathname, { token, access: 'private' });
-    if (!result || result.statusCode !== 200) return new Response('Not found', { status: 404 });
-    if (!/^image\/(png|jpeg|webp|svg\+xml)(;|$)/i.test(result.blob.contentType)) {
-      await result.stream.cancel();
-      return new Response('Not found', { status: 404 });
-    }
-    return new Response(result.stream, {
-      headers: {
-        'Content-Type': result.blob.contentType,
-        'Cache-Control': 'public, max-age=86400',
-        'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "sandbox; default-src 'none'"
+    const { get, BlobNotFoundError } = await import('@vercel/blob');
+    try {
+      const result = await get(pathname, { token, access: 'private' });
+      if (!result || result.statusCode !== 200) return new Response('Not found', { status: 404 });
+      if (!IMAGE_CONTENT_TYPE.test(result.blob.contentType)) {
+        await result.stream.cancel();
+        return new Response('Not found', { status: 404 });
       }
-    });
+      return new Response(result.stream, { headers: imageHeaders(result.blob.contentType) });
+    } catch (error) {
+      if (error instanceof BlobNotFoundError) return new Response('Not found', { status: 404 });
+      throw error;
+    }
   } catch (error) {
-    if (error instanceof BlobNotFoundError) return new Response('Not found', { status: 404 });
     console.error('Blob image read failed:', error instanceof Error ? error.name : 'Unknown error');
     return new Response('Image storage unavailable', { status: 502 });
   }

@@ -1,11 +1,18 @@
+import 'dotenv/config';
+import dotenv from 'dotenv';
 import cors from 'cors';
 import express from 'express';
-import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Readable } from 'node:stream';
 import { serveBlobImage } from '../src/lib/server/blob-storage.js';
 import { logError } from '../src/lib/server/api-helpers.js';
-import { PORT, PUBLIC_BASE_URL, rootDir, uploadDir } from '../src/lib/server/api-runtime.js';
+import { PORT, PUBLIC_BASE_URL } from '../src/lib/server/api-runtime.js';
 import { handleApiPayload } from '../src/lib/server/api.js';
+
+dotenv.config({ path: '.env.local', override: true, quiet: true });
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const uploadDir = path.join(rootDir, 'uploads');
 
 // Local-only Express server. Production routes import ../src/lib/server/api.js directly.
 export * from '../src/lib/server/api.js';

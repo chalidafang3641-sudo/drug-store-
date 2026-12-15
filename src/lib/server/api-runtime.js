@@ -1,19 +1,21 @@
-import dotenv from 'dotenv';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { runtimeVar } from './platform.js';
 
-const runtimeEnv = globalThis.process?.env || process.env;
-const isVercelRuntime = runtimeEnv.VERCEL === '1' || Boolean(runtimeEnv.VERCEL_ENV);
+export const isCloudflare = globalThis.navigator?.userAgent === 'Cloudflare-Workers';
 
-dotenv.config({ path: '.env', quiet: true });
-if (!isVercelRuntime) {
-  dotenv.config({ path: '.env.local', override: true, quiet: true });
+export function isVercel() {
+  const env = globalThis.process?.env;
+  return Boolean(env && (env.VERCEL === '1' || env.VERCEL_ENV));
 }
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Hosted runtimes have no writable project directory and receive env from the platform.
+export function isHosted() {
+  return isCloudflare || isVercel();
+}
 
-export const rootDir = path.resolve(__dirname, '../../..');
-export const uploadDir = path.join(rootDir, 'uploads');
-export const PORT = Number(runtimeEnv.PORT || 3000);
-export const PUBLIC_BASE_URL = (runtimeEnv.PUBLIC_BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+export const PORT = Number(runtimeVar('PORT') || 3000);
+export const PUBLIC_BASE_URL = (runtimeVar('PUBLIC_BASE_URL') || `http://localhost:${PORT}`).replace(/\/$/, '');
 export const SESSION_HOURS = 8;
+
+export function publicBaseUrl() {
+  return (runtimeVar('PUBLIC_BASE_URL') || `http://localhost:${PORT}`).replace(/\/$/, '');
+}

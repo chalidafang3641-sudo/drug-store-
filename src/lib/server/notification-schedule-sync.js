@@ -1,9 +1,11 @@
+import { runtimeVar } from './platform.js';
+
 export async function notificationScheduleStatus(config, sync = false) {
   try {
-    const response = await fetch(process.env.NOTIFY_CONTROL_URL, {
-      method:sync ? 'POST' : 'GET',
-      headers:{authorization:'Bearer ' + process.env.NOTIFY_CONTROL_KEY},
-      redirect:'error', cache:'no-store', signal:AbortSignal.timeout(12000)
+    const response = await fetch(runtimeVar('NOTIFY_CONTROL_URL'), {
+      method: sync ? 'POST' : 'GET',
+      headers: { authorization: 'Bearer ' + runtimeVar('NOTIFY_CONTROL_KEY') },
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(12000)
     });
     if (response.ok) {
       const schedule = await response.json();

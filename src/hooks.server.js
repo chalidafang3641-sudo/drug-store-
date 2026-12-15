@@ -1,6 +1,9 @@
 import { handleApiPayload } from '$lib/server/api.js';
+import { bindPlatform } from '$lib/server/platform.js';
 
 export async function handle({ event, resolve }) {
+  bindPlatform(event.platform);
+
   const token = event.cookies.get('tw_token') || '';
   event.locals.token = token;
   event.locals.user = null;

@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { runNotificationDispatch } from '$lib/server/api.js';
+import { runtimeVar } from '$lib/server/platform.js';
 
 function readSecret(request, url) {
   return request.headers.get('x-notify-secret')
@@ -9,7 +10,7 @@ function readSecret(request, url) {
 }
 
 export async function POST({ request, url }) {
-  const configuredSecret = process.env.NOTIFY_RUN_SECRET || process.env.CRON_SECRET || '';
+  const configuredSecret = runtimeVar('NOTIFY_RUN_SECRET') || runtimeVar('CRON_SECRET');
   if (!configuredSecret) {
     return json({ status: 'error', message: 'ยังไม่ได้ตั้ง NOTIFY_RUN_SECRET' }, { status: 501 });
   }
