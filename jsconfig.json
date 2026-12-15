@@ -7,6 +7,6 @@
     "strict": false,
     "types": ["node"]
   },
-  "include": ["src/**/*.js", "src/**/*.svelte", "svelte.config.js", "vite.config.js"],
+  "include": ["src/**/*.js", "src/**/*.svelte", "src/**/*.d.ts", "worker-configuration.d.ts", "svelte.config.js", "vite.config.js"],
   "exclude": ["server/**", "scripts/**", "node_modules/**"]
 }

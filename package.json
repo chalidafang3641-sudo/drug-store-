@@ -19,6 +19,11 @@
     "dev": "node --watch server/index.js",
     "dev:svelte": "vite dev",
     "build": "vite build",
+    "cf:types": "wrangler types --env-file /dev/null",
+    "cf:build": "DEPLOY_TARGET=cloudflare vite build",
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "npm run cf:build && wrangler deploy",
+    "vercel:build": "DEPLOY_TARGET=vercel vite build",
     "preview": "vite preview",
     "check": "node --check server/index.js",
     "check:svelte": "svelte-kit sync && svelte-check --tsconfig ./jsconfig.json",
@@ -39,6 +44,7 @@
     "write-excel-file": "^2.3.10"
   },
   "devDependencies": {
+    "@sveltejs/adapter-cloudflare": "^7.2.10",
     "@sveltejs/adapter-vercel": "^6.3.4",
     "@sveltejs/kit": "^2.66.0",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
@@ -47,6 +53,7 @@
     "svelte": "^5.56.3",
     "svelte-check": "^4.6.0",
     "typescript": "^6.0.3",
-    "vite": "^8.0.16"
+    "vite": "^8.0.16",
+    "wrangler": "^4.173.1"
   }
 }
