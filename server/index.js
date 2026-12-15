@@ -317,13 +317,30 @@ async function apiFindDrugByCode(code) {
 async function apiReceiveItem(p, user) {
   if (useD1) {
     const params = [String(p.drug_id), String(p.location_id), Number(p.qty), String(p.lot_no || '').trim(), String(p.expiry_date || '').trim(), user.username, String(p.note || '').trim()];
-    if (!Number.isSafeInteger(params[2]) || params[2] <= 0 || !params[4]) return {status:'error', message:'ตรวจสอบจำนวนและวันหมดอายุ'};
-    const where = "d.code_id=$1 AND l.code_id=$2 AND i.lot_no=$3 AND i.expiry_date=$4 AND i.status='active'";
-    const key = [params[0],params[1],params[3],params[4]];
-    const before = await pool.query(itemSelectSql(where), key);
-    await pool.query("INSERT INTO stock_commands(command_id,kind,drug_code,location_code,qty,lot,expiry,actor,note) VALUES(lower(hex(randomblob(16))),'receive',$1,$2,$3,$4,$5,$6,$7)",params);
-    const after = await pool.query(itemSelectSql(where),key);
-    return {status:'success',message:'รับเข้าแล้ว',merged:!!before.rows.length,item:mapItem(after.rows[0])};
+    if (!Number.isSafeInteger(params[2]) || params[2] <= 0 || !params[4]) return { status: 'error', message: 'ตรวจสอบจำนวนและวันหมดอายุ' };
+    try {
+      const { rows: [meta] } = await pool.query(
+        'SELECT (SELECT require_lot FROM drugs WHERE code_id = $1 AND active) AS require_lot, EXISTS(SELECT 1 FROM locations WHERE code_id = $2 AND active) AS has_loc',
+        [params[0], params[1]]
+      );
+      if (meta?.require_lot == null) return { status: 'error', message: 'ไม่พบรายการยา' };
+      if (!meta.has_loc) return { status: 'error', message: 'ไม่พบสถานที่เก็บ' };
+      if (meta.require_lot && !params[3]) return { status: 'error', message: 'ยานี้ต้องระบุ Lot No.' };
+      const where = "d.code_id=$1 AND l.code_id=$2 AND i.lot_no=$3 AND i.expiry_date=$4 AND i.status='active'";
+      const key = [params[0], params[1], params[3], params[4]];
+      const before = await pool.query(itemSelectSql(where), key);
+      await pool.query("INSERT INTO stock_commands(command_id,kind,drug_code,location_code,qty,lot,expiry,actor,note) VALUES(lower(hex(randomblob(16))),'receive',$1,$2,$3,$4,$5,$6,$7)", params);
+      const after = await pool.query(itemSelectSql(where), key);
+      return {
+        status: 'success',
+        message: before.rows.length ? 'รับเข้าแล้ว (รวมกับ Lot เดิม)' : 'รับเข้าแล้ว',
+        merged: !!before.rows.length,
+        item: mapItem(after.rows[0])
+      };
+    } catch (err) {
+      await logError('receiveItem', err);
+      return { status: 'error', message: 'บันทึกไม่สำเร็จ ลองอีกครั้ง' };
+    }
   }
   const client = await pool.connect();
   try {

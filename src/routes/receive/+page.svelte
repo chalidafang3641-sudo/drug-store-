@@ -376,6 +376,7 @@
             name="lot_no"
             value={formValues.lot_no || ''}
             autocomplete="off"
+            required={selectedDrug.require_lot}
             placeholder={selectedDrug.require_lot ? 'จำเป็นต้องกรอก' : 'เลขล็อต (ถ้ามี)'}
           />
         </div>
