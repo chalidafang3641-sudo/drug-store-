@@ -63,7 +63,8 @@ export class StoreSchedule {
       }
       const localDay = ms => new Date(ms + 7 * 3600000).toISOString().slice(0,10);
       if (config.enabled && saved?.next && saved.time === config.time && localDay(saved.next) === localDay(now)) {
-        try { await tick(this.env, fetch, localDay(now) + 'T' + saved.time); }
+        const fetcher = this.env.APP ? this.env.APP.fetch.bind(this.env.APP) : fetch;
+        try { await tick(this.env, fetcher, localDay(now) + 'T' + saved.time); }
         catch (error) {
           if ((info?.retryCount ?? 0) < 6) throw error;
           console.error('Daily notification retries exhausted');

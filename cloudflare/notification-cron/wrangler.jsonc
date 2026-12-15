@@ -9,11 +9,20 @@
     "crons": []
   },
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
   },
   "vars": {
-    "NOTIFICATION_URL": "https://drug-store-pi.vercel.app/api/notifications/scheduled"
+    "NOTIFICATION_URL": "https://drugstore-ly.devkub.com/api/notifications/scheduled"
   },
+  "services": [
+    {
+      "binding": "APP",
+      "service": "drugstore-app"
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {

@@ -52,7 +52,7 @@ export const d1 = {
       const serviceKey = runtimeVar('D1_SERVICE_KEY');
       if (!serviceUrl || !serviceKey) throw new Error('Missing D1 configuration');
       const response = await fetch(serviceUrl, {
-        method: 'POST', redirect: 'error',
+        method: 'POST', redirect: 'manual',
         headers: { authorization: 'Bearer ' + serviceKey, 'content-type': 'application/json' },
         body: JSON.stringify(stmt)
       });

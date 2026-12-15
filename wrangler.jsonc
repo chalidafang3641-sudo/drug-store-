@@ -33,5 +33,11 @@
       "binding": "IMAGES_KV",
       "id": "bf0b6a1ddaf04e0abcaaceacabbb0b03"
     }
+  ],
+  "services": [
+    {
+      "binding": "NOTIFY_SCHEDULER",
+      "service": "drugstore-notification-cron"
+    }
   ]
 }

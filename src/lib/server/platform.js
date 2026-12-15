@@ -20,6 +20,10 @@ export function imageBucket() {
   return envRef?.IMAGES || null;
 }
 
+export function notifySchedulerService() {
+  return envRef?.NOTIFY_SCHEDULER || null;
+}
+
 export function runtimeVar(name) {
   const fromPlatform = envRef?.[name];
   if (fromPlatform !== undefined && fromPlatform !== null && fromPlatform !== '') {
