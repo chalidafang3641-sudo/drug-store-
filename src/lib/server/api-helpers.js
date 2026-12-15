@@ -1,7 +1,7 @@
 import { daysUntilExpiry } from './expiry-date.js';
 import { pool } from './postgres.js';
 import { isHosted, publicBaseUrl } from './api-runtime.js';
-import { imageBucket, runtimeVar } from './platform.js';
+import { imageBucket, imageKv, runtimeVar } from './platform.js';
 
 export function itemSelectSql(where) {
   return `SELECT i.*, d.code_id AS drug_code_id, d.name AS drug_name, d.image_file_id,
@@ -125,6 +125,17 @@ export async function saveUpload(base64, filename = '', prefix = 'file') {
   const ext = extensionFor(filename, mime);
   const id = `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}${ext}`;
   const bytes = Buffer.from(body, 'base64');
+
+  const kv = imageKv();
+  if (kv) {
+    const bucket = prefix === 'logo' ? 'branding' : 'drug-images';
+    const key = `drugstore-images/${bucket}/${prefix}/${id}`;
+    const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    await kv.put(key, arrayBuffer, {
+      metadata: { contentType: mimeForExt(ext) }
+    });
+    return { id: `/api/images/${key.split('/').map(encodeURIComponent).join('/')}` };
+  }
 
   const r2 = imageBucket();
   if (r2) {

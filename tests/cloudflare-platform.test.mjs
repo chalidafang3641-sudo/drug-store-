@@ -106,3 +106,39 @@ test('Cloudflare R2 binding uploads and serves images with the same /api/images/
     resetPlatform();
   }
 });
+
+test('Cloudflare KV binding uploads and serves images with the same /api/images/ namespace', async () => {
+  const store = new Map();
+  const kv = {
+    async put(key, value, options = {}) {
+      store.set(key, { bytes: new Uint8Array(value), metadata: options.metadata || {} });
+    },
+    async getWithMetadata(key) {
+      const entry = store.get(key);
+      if (!entry) return { value: null, metadata: null };
+      return { value: new Blob([entry.bytes]).stream(), metadata: entry.metadata };
+    }
+  };
+  try {
+    bindPlatform({ env: { IMAGES_KV: kv } });
+
+    const payload = Buffer.from('fake-webp-bytes').toString('base64');
+    const saved = await saveUpload(`data:image/webp;base64,${payload}`, 'logo.webp', 'logo');
+    assert.match(saved.id, /^\/api\/images\/drugstore-images\/branding\/logo\/logo_.*\.webp$/);
+
+    const pathname = saved.id.slice('/api/images/'.length);
+    const res = await serveBlobImage(pathname);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'image/webp');
+    assert.equal(await res.text(), 'fake-webp-bytes');
+
+    assert.equal((await serveBlobImage('drugstore-images/branding/missing.webp')).status, 404);
+
+    await kv.put('drugstore-images/branding/bad.webp', Buffer.from('<svg>'), {
+      metadata: { contentType: 'text/html' }
+    });
+    assert.equal((await serveBlobImage('drugstore-images/branding/bad.webp')).status, 404);
+  } finally {
+    resetPlatform();
+  }
+});

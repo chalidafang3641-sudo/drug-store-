@@ -9,6 +9,9 @@ const useVercel = process.env.VERCEL === '1'
 const config = {
   preprocess: vitePreprocess(),
   kit: {
+    csrf: {
+      trustedOrigins: ['https://drugstore-ly.devkub.com']
+    },
     adapter: useVercel
       ? adapterVercel({ runtime: 'nodejs22.x' })
       : adapterCloudflare()

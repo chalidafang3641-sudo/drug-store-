@@ -12,6 +12,10 @@ export function d1Binding() {
   return envRef?.DB || null;
 }
 
+export function imageKv() {
+  return envRef?.IMAGES_KV || null;
+}
+
 export function imageBucket() {
   return envRef?.IMAGES || null;
 }
