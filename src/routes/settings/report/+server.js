@@ -1,7 +1,7 @@
 import { expirySelection } from '$lib/server/expiry-selection.js';
 import writeXlsxFile from 'write-excel-file/node';
 import { requirePermission } from '$lib/server/permissions.js';
-import { handleApiPayload } from '../../../../server/index.js';
+import { handleApiPayload } from '$lib/server/api.js';
 
 import { pool } from '$lib/server/postgres.js';
 import { itemSelectSql, mapItem } from '$lib/server/api-helpers.js';

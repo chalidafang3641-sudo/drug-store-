@@ -1,4 +1,4 @@
-import { handleApiPayload } from '../server/index.js';
+import { handleApiPayload } from '$lib/server/api.js';
 
 export async function handle({ event, resolve }) {
   const token = event.cookies.get('tw_token') || '';

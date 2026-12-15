@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { expiryByLocation, expiryNotificationSections, notificationExpiryWhere, splitNotificationText, validExpiryDays } from '../src/lib/server/notification-content.js';
 
 test('manual test and scheduled messages have identical content', () => {
-  const source = readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/lib/server/api.js', import.meta.url), 'utf8');
   const formatter = source.slice(source.indexOf('function notificationLines'), source.indexOf('async function sendTelegramMessage')).replace('export function', 'function');
   const build = runInNewContext(`${formatter}; buildNotificationMessage`, { expiryNotificationSections });
   for (const near of [[], [{ days: 2, drug_name: 'Medicine', expiry_date: '2026-10-15', qty: 3 }]]) {
@@ -69,7 +69,7 @@ test('long reports retain every character and stay within message limits', () =>
 });
 
 test('notification dispatch does not reuse capped dashboard or truncate expiry items', () => {
-  const source = readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/lib/server/api.js', import.meta.url), 'utf8');
   const dispatch = source.slice(source.indexOf('export async function runNotificationDispatch'));
   assert.doesNotMatch(dispatch, /await apiGetDashboard\(/);
   assert.match(dispatch, /notification.expiry_days, notification.include_expired/);

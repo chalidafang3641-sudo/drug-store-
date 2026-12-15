@@ -1,6 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { requirePermission } from '$lib/server/permissions.js';
-import { handleApiPayload } from '../../../server/index.js';
+import { handleApiPayload } from '$lib/server/api.js';
 
 export async function load({ locals, url }) {
   requirePermission(locals, ['view']);

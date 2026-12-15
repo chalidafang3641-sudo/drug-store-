@@ -2,7 +2,7 @@ import { pool } from '$lib/server/postgres.js';
 import { Buffer } from 'node:buffer';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { hasPermission, requirePermission } from '$lib/server/permissions.js';
-import { handleApiPayload } from '../../../server/index.js';
+import { handleApiPayload } from '$lib/server/api.js';
 
 const roles = [
   { id: 'admin', name: 'ผู้ดูแลระบบ' },

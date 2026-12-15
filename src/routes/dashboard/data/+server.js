@@ -1,5 +1,5 @@
 import { requirePermission } from '$lib/server/permissions.js';
-import { apiGetDashboard, handleApiPayload } from '../../../../server/index.js';
+import { apiGetDashboard, handleApiPayload } from '$lib/server/api.js';
 
 export async function GET({ locals, url, request }) {
   requirePermission(locals, ['view']);

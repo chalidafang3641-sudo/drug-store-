@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { runNotificationDispatch } from '../../../../../server/index.js';
+import { runNotificationDispatch } from '$lib/server/api.js';
 
 function readSecret(request, url) {
   return request.headers.get('x-notify-secret')

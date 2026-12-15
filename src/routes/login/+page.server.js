@@ -1,5 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { handleApiPayload } from '../../../server/index.js';
+import { handleApiPayload } from '$lib/server/api.js';
 
 export async function load({ locals }) {
   if (locals.user) {

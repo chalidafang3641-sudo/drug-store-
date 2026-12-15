@@ -1,7 +1,7 @@
 import { readConfig, configOut } from '$lib/server/api-config.js';
 import { pool } from '$lib/server/postgres.js';
 import { dispatchScheduledNotifications } from '$lib/server/notification-schedule.js';
-import { runNotificationDispatch } from '../../../../../server/index.js';
+import { runNotificationDispatch } from '$lib/server/api.js';
 
 export async function POST({ request }) {
   return handleScheduledRequest(request, process.env.NOTIFY_SCHEDULE_SECRET, 'cloudflare');

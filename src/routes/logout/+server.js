@@ -1,5 +1,5 @@
 import { redirect } from '@sveltejs/kit';
-import { handleApiPayload } from '../../../server/index.js';
+import { handleApiPayload } from '$lib/server/api.js';
 
 export async function GET({ cookies }) {
   const token = cookies.get('tw_token');

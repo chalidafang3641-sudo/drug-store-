@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { handleApiPayload } from '../../../server/index.js';
+import { handleApiPayload } from '$lib/server/api.js';
 
 async function parsePayload(request) {
   const text = await request.text();

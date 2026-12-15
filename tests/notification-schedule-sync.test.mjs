@@ -48,7 +48,7 @@ test('only Cloudflare schedules notifications; Vercel retains unrelated keepaliv
   assert.ok(vercel.crons.every(job => !job.path.includes('notifications')));
   const cloudflare = JSON.parse(fs.readFileSync(new URL('../cloudflare/notification-cron/wrangler.jsonc', import.meta.url)));
   assert.deepEqual(cloudflare.triggers.crons, []);
-  const source = fs.readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../src/lib/server/api.js', import.meta.url), 'utf8');
   assert.ok(!source.includes('syncNotificationSchedule'));
 });
 

@@ -113,7 +113,7 @@ test('D1 receive validates required lot without 500 and handles normal receive f
   const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
   try {
     const { actions } = await vite.ssrLoadModule('/src/routes/receive/+page.server.js');
-    const { handleApiPayload } = await vite.ssrLoadModule('/server/index.js');
+    const { handleApiPayload } = await vite.ssrLoadModule('/src/lib/server/api.js');
     const locals = { user: { username: 'chalidag7', permissions: ['*'] }, token: 'tok_1' };
 
     const postReceive = async (fields) => {

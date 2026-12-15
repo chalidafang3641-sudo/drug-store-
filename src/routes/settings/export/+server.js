@@ -1,5 +1,5 @@
 import { requirePermission } from '$lib/server/permissions.js';
-import { handleApiPayload } from '../../../../server/index.js';
+import { handleApiPayload } from '$lib/server/api.js';
 
 function csvCell(value) {
   const text = value == null ? '' : String(value);
