@@ -387,15 +387,23 @@
         () => {}
       );
       if (session !== drugCameraSession || !drugCameraBox?.isConnected) {
-        await stopDrugCamera();
+        try {
+          await instance.stop();
+        } catch {}
+        try {
+          await instance.clear();
+        } catch {}
+        if (drugScannerInstance === instance) {
+          drugScannerInstance = null;
+        }
         return;
       }
       drugCameraEnabled = true;
     } catch (error) {
       if (session === drugCameraSession) {
         drugCameraError = error?.message || 'เปิดกล้องไม่ได้';
+        await stopDrugCamera();
       }
-      await stopDrugCamera();
     } finally {
       if (session === drugCameraSession) {
         drugCameraLoading = false;

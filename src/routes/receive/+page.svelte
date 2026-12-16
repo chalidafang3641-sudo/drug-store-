@@ -201,15 +201,23 @@
         () => {}
       );
       if (session !== cameraSession || !cameraBox?.isConnected) {
-        await stopCamera();
+        try {
+          await instance.stop();
+        } catch {}
+        try {
+          await instance.clear();
+        } catch {}
+        if (scannerInstance === instance) {
+          scannerInstance = null;
+        }
         return;
       }
       cameraEnabled = true;
     } catch (error) {
       if (session === cameraSession) {
         cameraError = error?.message || 'เปิดกล้องไม่ได้';
+        await stopCamera();
       }
-      await stopCamera();
     } finally {
       if (session === cameraSession) {
         cameraLoading = false;
