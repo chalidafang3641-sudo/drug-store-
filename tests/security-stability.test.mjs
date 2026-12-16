@@ -156,6 +156,7 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     const { GET: exportGet } = await vite.ssrLoadModule('/src/routes/settings/export/+server.js');
     const { GET: runGet, POST: runPost } = await vite.ssrLoadModule('/src/routes/api/notifications/run/+server.js');
     const { GET: logoutGet, POST: logoutPost } = await vite.ssrLoadModule('/src/routes/logout/+server.js');
+    const { handle: hooksHandle } = await vite.ssrLoadModule('/src/hooks.server.js');
     const { actions: settingsActions, load: settingsLoad } = await vite.ssrLoadModule('/src/routes/settings/+page.server.js');
 
     // 1. P0: apiGetNotifyConfig redacts secret tokens while preserving has_* flags
@@ -381,6 +382,40 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     });
     assert.equal(fakeUploadRes.status, 400);
     assert.match(fakeUploadRes.data.message, /รองรับเฉพาะไฟล์รูปภาพ/);
+
+    // 10. P2: hooks.server.js sets security headers + no-store for authenticated HTML, deletes cookie on AUTH only
+    let hookDeletedCookie = '';
+    const authRes = await hooksHandle({
+      event: {
+        url: new URL('https://drugstore-ly.devkub.com/dashboard'),
+        locals: {},
+        cookies: {
+          get: () => 'tok_admin2',
+          delete: (name) => { hookDeletedCookie = name; }
+        }
+      },
+      resolve: async () => new Response('<html>ok</html>', { headers: { 'content-type': 'text/html; charset=utf-8' } })
+    });
+    assert.equal(hookDeletedCookie, '');
+    assert.equal(authRes.headers.get('x-frame-options'), 'DENY');
+    assert.equal(authRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(authRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.match(authRes.headers.get('permissions-policy'), /camera=\(self\)/);
+    assert.match(authRes.headers.get('strict-transport-security'), /max-age=31536000/);
+    assert.equal(authRes.headers.get('cache-control'), 'private, no-store');
+
+    await hooksHandle({
+      event: {
+        url: new URL('https://drugstore-ly.devkub.com/dashboard'),
+        locals: {},
+        cookies: {
+          get: () => 'sess_invalid_token',
+          delete: (name) => { hookDeletedCookie = name; }
+        }
+      },
+      resolve: async () => new Response('ok')
+    });
+    assert.equal(hookDeletedCookie, 'tw_token');
   } finally {
     db.close();
     await vite.close();

@@ -209,11 +209,14 @@
     receiveSubmitting = true;
 
     return async ({ result, update }) => {
-      await update();
-      if (result.type === 'redirect') {
-        selectedDrugId = '';
+      try {
+        await update();
+        if (result.type === 'redirect') {
+          selectedDrugId = '';
+        }
+      } finally {
+        receiveSubmitting = false;
       }
-      receiveSubmitting = false;
     };
   }
 

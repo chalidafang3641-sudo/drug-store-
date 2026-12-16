@@ -39,11 +39,14 @@
     exchangeSubmitting = true;
 
     return async ({ result, update }) => {
-      await update();
-      if (result.type === 'redirect') {
-        selectedItemId = '';
+      try {
+        await update();
+        if (result.type === 'redirect') {
+          selectedItemId = '';
+        }
+      } finally {
+        exchangeSubmitting = false;
       }
-      exchangeSubmitting = false;
     };
   }
 </script>
