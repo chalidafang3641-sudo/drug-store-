@@ -1,112 +1,93 @@
-# แผนย้าย drug-store จาก Vercel ไป Cloudflare Workers
+# แผนและบันทึกการย้าย drug-store จาก Vercel ไป Cloudflare Workers
 
-Branch: `cloudflare-migration` (แยกจาก `main` @ `cce297c`) · repo: [Chalidag7](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7)
-
-## เป้าหมาย
-- รันแอป SvelteKit บน Cloudflare Workers บัญชีเดียวกับ D1 (`Chalidafang3641@gmail.com's Account`)
-- ต่อ D1 ผ่าน binding ตรง ไม่ต้องผ่าน Worker `drugstore-d1-service`
-- เก็บรูปใน R2 แทน Vercel Blob
-- ระหว่างย้าย Vercel ต้องใช้งานได้ตามปกติ (deploy คู่ขนาน) และย้อนกลับได้ทันที
-
-```mermaid
-flowchart LR
-  subgraph now["ตอนนี้"]
-    U1["ผู้ใช้"] --> V["Vercel sin1"]
-    V -->|HTTP + key| W1["drugstore-d1-service"]
-    W1 --> D1a[("D1")]
-    V --> B["Vercel Blob"]
-    N1["notification-cron"] -->|HTTP| V
-  end
-  subgraph after["หลังย้าย"]
-    U2["ผู้ใช้"] --> CF["Worker: drugstore-app"]
-    CF -->|binding| D1b[("D1")]
-    CF -->|binding| R2[("R2")]
-    N2["notification-cron"] -->|HTTP| CF
-  end
-```
-
-> [!IMPORTANT]
-> ต้องตัดสินใจก่อนเริ่ม Phase 4
-> 1. **แผน Workers Paid (\$5/เดือน)** แผนฟรีให้ CPU 10ms ต่อ request แต่ตอนล็อกอินใช้ `bcryptjs` (cost 10) ซึ่งน่าจะใช้ CPU เกิน จะวัดจริงใน Phase 4
-> 2. **URL**: `drugstore-app.drugstore-659cc090.workers.dev` หรือโดเมนของตัวเอง
-> 3. **push branch** `cloudflare-migration` ขึ้น GitHub ไหม (ตอนนี้อยู่ในเครื่องเท่านั้น)
+Repo: `Chalidag7` (`https://github.com/chalidafang3641-sudo/drug-store-.git`, branch `main`)
+อัปเดตล่าสุด: **16 ธ.ค. 2026** — สถานะปัจจุบัน: **ย้ายขึ้น Cloudflare Workers และ Cutover แจ้งเตือนเสร็จแล้ว (Phase 1–5 เสร็จสมบูรณ์, รอเก็บกวาด Phase 6)**
 
 ---
 
-## Phase 1 — Refactor ให้โค้ดรันได้ทั้ง Vercel และ Cloudflare
-ทุกข้อใน phase นี้ต้องไม่ทำให้ Vercel พัง
+## สถาปัตยกรรมปัจจุบัน (หลัง Cutover)
 
-| # | งาน | ไฟล์ |
-|---|---|---|
-| 1.1 | ย้าย `handleApiPayload`, `route()` และฟังก์ชัน `api*` ทั้งหมดไปไว้ไฟล์ใหม่ `src/lib/server/api.js` ส่วน `server/index.js` เหลือแค่ Express (ใช้ตอน dev ในเครื่อง) ที่ import จากไฟล์ใหม่ แล้วเปลี่ยน import ใน 14 ไฟล์ที่เรียกใช้ | [server/index.js](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7/server/index.js), `src/hooks.server.js`, `src/routes/**` |
-| 1.2 | D1 รองรับ 3 แบบ: (ก) binding `platform.env.DB` บน Cloudflare (ข) HTTP ผ่าน `D1_SERVICE_URL` บน Vercel (ค) `node:sqlite` สำหรับเทสต์ โดยให้ `hooks.server.js` ส่ง binding ให้ทุก request | [d1.js](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7/src/lib/server/d1.js), [hooks.server.js](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7/src/hooks.server.js) |
-| 1.3 | ทำชั้นกลางสำหรับเก็บรูป: มี binding R2 (`IMAGES`) ก็ใช้ R2 ไม่มีก็ใช้ Vercel Blob โดย **ใช้ key เดิม** `drugstore-images/...` ทำให้ไม่ต้องแก้ค่า `logo_file_id` / `image_file_id` ใน DB | [blob-storage.js](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7/src/lib/server/blob-storage.js), [api-helpers.js](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7/src/lib/server/api-helpers.js) |
-| 1.4 | ให้ `dotenv`, `pg`, `node:path`, `fileURLToPath` และโฟลเดอร์ `uploads/` ทำงานเฉพาะในเครื่อง เมื่อ `DATABASE_DRIVER=d1` ไม่ต้องโหลด `pg` | [postgres.js](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7/src/lib/server/postgres.js), [api-runtime.js](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7/src/lib/server/api-runtime.js) |
-| 1.5 | เปลี่ยนจุดที่เช็ค `process.env.VERCEL` ให้เช็คว่ารันบน server จริงหรือไม่ (เช่นใช้ตัวแปร `RUNTIME=local`) เพื่อไม่ให้ Workers ไปเขียนไฟล์ลงดิสก์ | d1.js, api-helpers.js, postgres.js |
-| 1.6 | cookie `tw_token` ให้ใช้ `secure: url.protocol === 'https:'` แทนการเช็ค `NODE_ENV` | [login/+page.server.js](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7/src/routes/login/+page.server.js) |
-| 1.7 | ไฟล์ Excel: ลองใช้ `write-excel-file` (ตัว default ที่ไม่พึ่ง Node) แทน `/node` แล้วเทียบว่าไฟล์ที่ได้เหมือนเดิม | [settings/report/+server.js](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7/src/routes/settings/report/+server.js) |
-| 1.8 | เพิ่มเทสต์: d1.js ผ่าน binding ปลอม, เก็บรูปผ่าน R2 ปลอม และให้เทสต์เดิม 26 ตัวยังผ่าน | `tests/` |
+```mermaid
+flowchart LR
+  U1["ผู้ใช้ (ลิงก์ใหม่)"] --> P1["drugstore-ly-devkub-proxy\n(Watcharathat CF)\ndrugstore-ly.devkub.com"]
+  U2["ผู้ใช้ (ลิงก์เดิมชั่วคราว)"] --> V["Vercel Project Route Rewrite\n(ladyao/drug-store)\ndrug-store-pi.vercel.app"]
+  P1 --> APP["Worker: drugstore-app\n(Chalidafang3641 CF)\nSvelteKit 2 + Svelte 5"]
+  V --> APP
+  APP -->|D1 Binding DB| D1[("D1: drugstore-production")]
+  APP -->|KV Binding IMAGES_KV| KV[("KV: drugstore-images")]
+  APP <-->|Service Bindings\nNOTIFY_SCHEDULER / APP| CRON["Worker: drugstore-notification-cron\n+ DO: StoreSchedule"]
+  CRON -->|D1 Binding DB| D1
+```
 
-**ตรวจก่อนไป phase ถัดไป:** `node --test tests/*.test.mjs`, `npm run check:svelte`, `npm run build` ผ่าน และ deploy preview ขึ้น Vercel แล้ว smoke test ผ่าน
+### ทรัพยากรที่ใช้งานจริงอยู่ตอนนี้ (ห้ามลบ)
 
-## Phase 2 — ตั้งค่า Cloudflare (ยังไม่ deploy)
+| ส่วน | บัญชี / แพลตฟอร์ม | ชื่อ / ID | หน้าที่ |
+|---|---|---|---|
+| แอปหลัก + API | Cloudflare (`Chalidafang3641@gmail.com` · `659cc090c9428d0f832e6392b35fd10e`) | Worker `drugstore-app` (`drugstore-app.drugstore-659cc090.workers.dev`) | SvelteKit 2 + Svelte 5 SSR & API ทั้งหมด (`wrangler.jsonc`) |
+| ฐานข้อมูลหลัก | Cloudflare (`Chalidafang3641@gmail.com`) | D1 `drugstore-production` (`ea707cc4-0e5e-451c-b768-6ace02167cd0`) | SQLite ฐานข้อมูลหลักของระบบ |
+| ที่เก็บรูปภาพ | Cloudflare (`Chalidafang3641@gmail.com`) | KV `drugstore-images` (`bf0b6a1ddaf04e0abcaaceacabbb0b03`) | เก็บโลโก้และรูปยา (แทน R2 ที่ยังไม่ได้เปิดในบัญชีนี้ และแทน Vercel Blob) |
+| ตัวตั้งเวลาแจ้งเตือน | Cloudflare (`Chalidafang3641@gmail.com`) | Worker `drugstore-notification-cron` + DO `StoreSchedule` | ปลุก alarm รายวัน (เวลาไทย 08:00) แล้วเรียก `drugstore-app` ผ่าน Service Binding `APP` |
+| Proxy โดเมนหลัก | Cloudflare (`Watcharathat@gmail.com` · `2c03e89335523926b319b7b2a02b8094`) | Worker `drugstore-ly-devkub-proxy` + Custom Domain `drugstore-ly.devkub.com` (Zone `devkub.com` · `0876a41a536023d154ae024a15626ced`) | รับทราฟฟิก `https://drugstore-ly.devkub.com/` ส่งต่อไปยัง `drugstore-app` |
 
-| # | งาน |
-|---|---|
-| 2.1 | ติดตั้ง `@sveltejs/adapter-cloudflare@^7.2.10` (รุ่นล่าสุดที่รองรับ SvelteKit 2 ส่วนรุ่น 8 ขึ้นไปต้องใช้ Kit 3) และอัปเดต `wrangler` เป็น 4.x ล่าสุด |
-| 2.2 | ให้ [svelte.config.js](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7/svelte.config.js) เลือก adapter อัตโนมัติ: ถ้ามี `process.env.VERCEL` ใช้ adapter-vercel ไม่มีใช้ adapter-cloudflare จะได้ deploy คู่ขนานจาก branch เดียว |
-| 2.3 | สร้าง `wrangler.jsonc`: `name: drugstore-app`, `compatibility_date` ล่าสุด, `compatibility_flags: ["nodejs_compat"]` (ให้ `process.env` ใช้ได้), main/assets ตาม adapter, `d1_databases` → binding `DB` = `drugstore-production`, `r2_buckets` → binding `IMAGES`, `observability.enabled`, `vars.DATABASE_DRIVER = "d1"` |
-| 2.4 | เพิ่มชนิดข้อมูล `App.Platform` ใน `src/app.d.ts` และเพิ่ม script `cf:dev` (`wrangler dev`), `cf:deploy` |
-| 2.5 | build ด้วย adapter-cloudflare แล้วรัน `wrangler dev` กับ D1 สำเนาในเครื่อง (ไม่แตะข้อมูลจริง) |
+### ทรัพยากรชั่วคราว / ของเก่าที่เปิดค้างไว้ช่วงเปลี่ยนผ่าน (รอเคลียร์ใน Phase 6)
 
-## Phase 3 — ข้อมูล
-| # | งาน |
-|---|---|
-| 3.1 | D1 ใช้ตัวเดิม `drugstore-production` ไม่ต้องย้ายข้อมูล |
-| 3.2 | สร้าง R2 bucket `drugstore-images` (private) |
-| 3.3 | คัดลอกไฟล์จาก Vercel Blob ไป R2 โดยใช้ key เดิม ตอนนี้มีแค่ **โลโก้ 1 ไฟล์** (รูปยาทั้ง 100 รายการยังไม่มีรูป) และตรวจ SHA-256 ให้ตรงกัน |
+| ส่วน | อยู่ที่ไหน | ชื่อ / ID | สถานะปัจจุบัน |
+|---|---|---|---|
+| Vercel Proxy Route | Vercel (`ladyao/drug-store` · `prj_dUYXfeQUFP0AehtKaaq8n1IyFWsd`) | Route `Cloudflare Workers Proxy` (`ef3df459-64c1-4aeb-990c-b7d5dc61e20d`) | **เปิดใช้งานอยู่ชั่วคราว**: Rewrite `^/(.*)$` → `https://drugstore-app.drugstore-659cc090.workers.dev/$1` เพื่อให้คนเปิด `drug-store-pi.vercel.app` ใช้งานร่วมกับ `drugstore-ly.devkub.com` ได้ทันทีโดยข้อมูล/รูปไม่แยกฝั่ง |
+| Vercel CSRF Trusted Origins | โค้ด `svelte.config.js` | `'https://drug-store-pi.vercel.app'`, `'https://drug-store-ladyao.vercel.app'` | อนุญาตให้ฟอร์ม POST จากโดเมน Vercel เดิมผ่าน CSRF ได้ชั่วคราว |
+| Vercel Project & Env | Vercel (`ladyao/drug-store`) | `drug-store-pi.vercel.app`, `drug-store-ladyao.vercel.app`, Vercel Blob (`drugs_STORE_ID`), Cron `supabase-keepalive*` | ไม่ได้รับทราฟฟิกแอปแล้ว (ถูก Rewrite ส่งมา Cloudflare หมด) แต่ยังมี project, env เก่า และ Vercel Blob เก็บสำรองโลโก้เดิมอยู่ |
+| Neon Integration | Vercel (`ladyao/drug-store`) | `neon-coffee-branch` | ฐานข้อมูล Postgres เก่าก่อนย้ายมา D1 ยังผูก integration ค้างอยู่บน Vercel |
+| D1 HTTP Proxy Worker | Cloudflare (`Chalidafang3641@gmail.com`) | Worker `drugstore-d1-service` (`drugstore-d1-service.drugstore-659cc090.workers.dev`) | เคยใช้เป็นตัวกลางให้ Vercel เรียก D1 — ตอนนี้ไม่ถูกเรียกใช้งานแล้วเพราะ `drugstore-app` ต่อ D1 ผ่าน binding ตรง |
+| Git Branch เก่า | GitHub (`target`) & Local | Branch `cloudflare-migration` | merge แบบ fast-forward เข้า `main` แล้ว เก็บไว้ชั่วคราว |
 
-## Phase 4 — Deploy คู่ขนานบน workers.dev
-| # | งาน |
-|---|---|
-| 4.1 | ตั้ง secret ด้วย `wrangler secret put`: `NOTIFY_CONTROL_URL`, `NOTIFY_CONTROL_KEY`, `NOTIFY_SCHEDULE_SECRET`, `CRON_SECRET`, `PUBLIC_BASE_URL` (ไม่ต้องใช้ `D1_SERVICE_*`, `POSTGRES_*`, `drugs_*` แล้ว) |
-| 4.2 | `wrangler deploy` ไปที่ `drugstore-app.drugstore-659cc090.workers.dev` |
-| 4.3 | ทดสอบด้วยบัญชีชั่วคราวเหมือนรอบที่แล้ว (ดูรายการทดสอบด้านล่าง) แล้วลบข้อมูลทดสอบทั้งหมด |
-| 4.4 | วัด CPU ตอนล็อกอินจาก Workers Observability เพื่อยืนยันว่าต้องใช้แผน Paid |
+---
 
-## Phase 5 — Cutover
-| # | งาน |
-|---|---|
-| 5.1 | เปลี่ยน `NOTIFICATION_URL` ใน [notification-cron/wrangler.jsonc](file:///Users/watcharathatsrithanesiganon/Documents/GitHub/drugstore/Chalidag7/cloudflare/notification-cron/wrangler.jsonc) ให้ชี้ไปที่ URL ใหม่ แล้ว deploy (เป็น service binding ได้ภายหลัง) |
-| 5.2 | (ถ้าใช้โดเมนของตัวเอง) ผูก custom domain กับ `drugstore-app` |
-| 5.3 | แจ้งผู้ใช้เปลี่ยนลิงก์ และเฝ้าดู error ใน D1 table `errors` + Workers Observability 1–3 วัน |
-| 5.4 | merge `cloudflare-migration` เข้า `main` |
+## สรุปผลการดำเนินการ (Phase 1–5)
 
-## Phase 6 — เก็บกวาด (หลังใช้งานจริงได้ 1–2 สัปดาห์)
-- ปิด Vercel project `ladyao/drug-store` และลบ Worker `drugstore-d1-service` (secret `D1_SERVICE_KEY` จะไม่ได้ใช้แล้ว)
-- ลบ `@sveltejs/adapter-vercel`, `@vercel/blob`, `vercel.json`, route `api/cron/supabase-keepalive*`, `keepalive.js` และส่วนที่เหลือของ Supabase/Postgres (`pg`, `supabaseClient.js`) ถ้าไม่ใช้ในเครื่องแล้ว
-- ถอด integration Neon (`neon-coffee-branch`) ใน Vercel
+- **Phase 1 (เสร็จแล้ว — `367fd03`, `c8f5eec`)**: แยก API ออกจาก Express ไปไว้ `src/lib/server/api.js`, เพิ่ม `src/lib/server/platform.js` รองรับ D1 binding / KV / R2 / `runtimeVar`, แก้ `login` cookie `secure: url.protocol === 'https:'`, เปลี่ยน Excel เป็น `write-excel-file` (Web/JSZip), เพิ่ม unit tests รวม 29 เคสผ่านครบ
+- **Phase 2 (เสร็จแล้ว — `2682dba`)**: ติดตั้ง `@sveltejs/adapter-cloudflare@7.2.10` + `wrangler@^4.173.0`, สร้าง `wrangler.jsonc`, `src/app.d.ts`, `worker-configuration.d.ts`, ทดสอบใน `wrangler dev --local` ผ่านครบทุก flow
+- **Phase 3 (เสร็จแล้ว — `d50b927`)**: ใช้ D1 เดิม `drugstore-production`, สร้าง KV `drugstore-images` (แทน R2 ที่ยังไม่ได้เปิดบนบัญชี `Chalidafang3641`), คัดลอกโลโก้โรงพยาบาล 1 ไฟล์จาก Vercel Blob ไป KV (9,350 bytes, SHA-256 ตรงกัน)
+- **Phase 4 (เสร็จแล้ว — `d50b927`)**: deploy `drugstore-app` + `drugstore-ly-devkub-proxy` ผูก `https://drugstore-ly.devkub.com/`, ทดสอบครบ 10 flow จริง (`bcryptjs` ใช้ ~177ms CPU บน edge ผ่านไม่ติด limit, 0 exceptions) และลบข้อมูลทดสอบหมดแล้ว
+- **Phase 5 (เสร็จแล้ว — `ff67d5b` + Vercel Proxy Route)**:
+  - ย้าย `drugstore-notification-cron` มาเรียก `drugstore-app` ผ่าน Service Binding `APP` + ตั้ง `NOTIFICATION_URL` เป็น `https://drugstore-ly.devkub.com/api/notifications/scheduled`
+  - หมุน secret ชุดใหม่ตรงกันทั้งสอง Worker (`CONTROL_KEY`/`NOTIFY_CONTROL_KEY`, `NOTIFY_SCHEDULE_SECRET`, `CRON_SECRET`)
+  - ทดสอบ `GET /api/notifications/schedule-status` ได้ `{"time":"08:00","next":1797382800000,"state":"active"}`
+  - ตั้ง Vercel Project Route Rewrite (`Cloudflare Workers Proxy`) + เพิ่มโดเมน Vercel ใน `csrf.trustedOrigins` เพื่อให้ใช้งานได้พร้อมกันทั้ง `https://drug-store-pi.vercel.app` และ `https://drugstore-ly.devkub.com/` และทดสอบทั้ง 2 ลิงก์ผ่านครบแล้ว
 
-## รายการทดสอบ (ใช้ทั้ง Phase 1 preview และ Phase 4)
-- [ ] ล็อกอิน / ออกจากระบบ / เปลี่ยนรหัสผ่าน / cookie มี `Secure`
-- [ ] Dashboard: สรุปยอด แบ่งหน้า ตัวกรองหมดอายุ ยาสต็อกต่ำ
-- [ ] รับเข้า: ยาที่บังคับ Lot (ไม่กรอก → เตือน, กรอก → สำเร็จ), รวม Lot เดิม, สแกนบาร์โค้ด
-- [ ] ยาแต่ละจุด: ตัดจ่าย / แลกยา (ย้ายจุด)
-- [ ] ตรวจนับ (ปรับยอด)
-- [ ] ตั้งค่า: เพิ่ม/แก้ยา, อัปโหลดรูปยา (ไป R2), โลโก้แสดงผล, สถานที่, ผู้ใช้, สวิตช์ Lot
-- [ ] รายงานพิมพ์, ดาวน์โหลด `.xlsx` (เปิดใน Excel ได้), ส่งออก CSV
-- [ ] แจ้งเตือน: บันทึกเวลาแล้วสถานะ schedule เป็น `active`, กดส่งทดสอบ LINE/Telegram
-- [ ] D1 table `errors` ว่าง และ Observability ไม่มี exception
+---
 
-## ย้อนกลับ (Rollback)
-- ช่วงคู่ขนาน (Phase 4–5) Vercel ยังทำงานอยู่ ใช้ฐานข้อมูล D1 ตัวเดียวกัน จึงไม่มีข้อมูลแตกเป็นสองชุด
-- ถ้ามีปัญหาหลัง cutover: เปลี่ยน `NOTIFICATION_URL` กลับเป็น `drug-store-pi.vercel.app` และให้ผู้ใช้กลับไปใช้ลิงก์เดิม
-- โลโก้ยังอยู่ใน Vercel Blob จนกว่าจะถึง Phase 6
+## Phase 6 — คู่มือเก็บกวาดเมื่อพร้อมเลิกใช้ Vercel
 
-## ความเสี่ยง
-| ความเสี่ยง | วิธีรับมือ |
-|---|---|
-| bcrypt ใช้ CPU เกิน limit ของแผนฟรี | ใช้แผน Paid หรือเปลี่ยนไปใช้ PBKDF2 ของ WebCrypto (ต้อง rehash ตอนผู้ใช้ล็อกอิน) |
-| ไลบรารีบางตัวรันบน Workers ไม่ได้ (`write-excel-file`, `bcryptjs`) | ตรวจตอน `wrangler dev` ใน Phase 2.5 ก่อน deploy จริง |
-| `process.env` ไม่มีค่าในบางจุด | ใช้ `nodejs_compat` + compatibility date ล่าสุด ถ้ายังไม่ได้ เปลี่ยนไปใช้ `$env/dynamic/private` |
-| Vercel พังระหว่าง refactor | ทุกข้อใน Phase 1 ต้องผ่าน Vercel preview ก่อน |
+### ขั้นที่ 6.1 — ช่วงเริ่มแจ้งทีมงานเปลี่ยนลิงก์ (เปลี่ยนจาก Proxy เป็น Redirect)
+เมื่อแจ้งทีมงานให้เปลี่ยนไปใช้ `https://drugstore-ly.devkub.com/` แล้ว สามารถเปลี่ยนกฎบน Vercel จาก Rewrite เป็น Redirect 308 เพื่อให้คนที่กด bookmark เก่าเด้งมาลิงก์ใหม่อัตโนมัติ:
+```bash
+cd Chalidag7
+vercel routes edit "Cloudflare Workers Proxy" \
+  --action redirect --status 308 \
+  --dest 'https://drugstore-ly.devkub.com/$1' --yes
+vercel routes publish --yes
+```
+
+### ขั้นที่ 6.2 — ลบทรัพยากรคลาวด์ที่ไม่ใช้แล้ว (หลังทุกคนย้ายมา `drugstore-ly.devkub.com` ครบ 1–2 สัปดาห์)
+- [ ] **ลบ Worker `drugstore-d1-service`** (บัญชี `Chalidafang3641@gmail.com`):
+  ```bash
+  CLOUDFLARE_ACCOUNT_ID=659cc090c9428d0f832e6392b35fd10e npx wrangler delete drugstore-d1-service
+  ```
+- [ ] **ปิด/ลบโปรเจกต์ Vercel `ladyao/drug-store`** (`prj_dUYXfeQUFP0AehtKaaq8n1IyFWsd`):
+  - ลบ Vercel Project Route `Cloudflare Workers Proxy` (หรือลบทั้งโปรเจกต์ `drug-store` ใน Vercel Dashboard)
+  - ลบ Vercel Blob store (`drugs_STORE_ID`) หลังจากยืนยันว่าโลโก้และรูปยาทั้งหมดอยู่บน Cloudflare KV `drugstore-images` เรียบร้อย
+  - ถอด integration **Neon (`neon-coffee-branch`)** ใน Vercel Dashboard (หากไม่ต้องการเก็บ Postgres เก่าไว้สำรองแล้ว)
+
+### ขั้นที่ 6.3 — ลบโค้ดและ dependency เก่าใน Repo
+- [ ] ถอด `'https://drug-store-pi.vercel.app'` และ `'https://drug-store-ladyao.vercel.app'` ออกจาก `csrf.trustedOrigins` ใน `svelte.config.js` แล้ว deploy `drugstore-app` ใหม่
+- [ ] ถอด `@sveltejs/adapter-vercel` และ `@vercel/blob` ออกจาก `package.json` และให้ `svelte.config.js` เหลือเฉพาะ `@sveltejs/adapter-cloudflare`
+- [ ] ลบไฟล์/โค้ดที่ไม่ใช้แล้ว:
+  - `vercel.json` และโฟลเดอร์ `.vercel/`
+  - `cloudflare/d1/` (ซอร์สโค้ดของ `drugstore-d1-service`)
+  - `src/routes/api/cron/supabase-keepalive/` และ `src/routes/api/cron/supabase-keepalive-evening/`
+  - `src/lib/server/keepalive.js` และ `scripts/supabase-keepalive.mjs`
+  - โค้ด fallback `@vercel/blob` ใน `src/lib/server/blob-storage.js` และ `src/lib/server/api-helpers.js`
+  - โค้ด HTTP fallback `D1_SERVICE_URL` ใน `src/lib/server/d1.js`
+  - (ถ้าไม่รัน Postgres ในเครื่องแล้ว) ถอด `pg`, `src/lib/supabaseClient.js`, `docker-compose.yml`, `supabase/`
+- [ ] อัปเดตเทสต์ที่อ้างถึง `vercel.json` หรือ `@vercel/blob` (`tests/notification-schedule-sync.test.mjs`, `tests/blob-storage.test.mjs`) แล้วรัน `node --test tests/*.test.mjs && npm run cf:build`
+- [ ] ลบ branch เก่า `cloudflare-migration` ทั้ง local และ remote (`git branch -d cloudflare-migration && git push target --delete cloudflare-migration`)

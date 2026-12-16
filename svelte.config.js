@@ -10,7 +10,11 @@ const config = {
   preprocess: vitePreprocess(),
   kit: {
     csrf: {
-      trustedOrigins: ['https://drugstore-ly.devkub.com']
+      trustedOrigins: [
+        'https://drugstore-ly.devkub.com',
+        'https://drug-store-pi.vercel.app',
+        'https://drug-store-ladyao.vercel.app'
+      ]
     },
     adapter: useVercel
       ? adapterVercel({ runtime: 'nodejs22.x' })
