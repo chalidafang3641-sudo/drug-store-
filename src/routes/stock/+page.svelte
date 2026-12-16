@@ -5,10 +5,12 @@
   export let data;
   export let form;
 
+  $: thresholds = data.branding?.thresholds || {};
+
   function expiryBucket(days) {
-    if (days <= 30) return { cls: 'chip-crit', label: 'ใกล้หมดมาก' };
-    if (days <= 60) return { cls: 'chip-high', label: 'ใกล้หมด' };
-    if (days <= 120) return { cls: 'chip-med', label: 'ควรเฝ้าระวัง' };
+    if (days <= (thresholds.critical ?? 35)) return { cls: 'chip-crit', label: 'ใกล้หมดมาก' };
+    if (days <= (thresholds.high ?? 60)) return { cls: 'chip-high', label: 'ใกล้หมด' };
+    if (days <= (thresholds.medium ?? 120)) return { cls: 'chip-med', label: 'ควรเฝ้าระวัง' };
     return { cls: 'chip-safe', label: 'ยังปลอดภัย' };
   }
 
@@ -17,6 +19,7 @@
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return value;
     return new Intl.DateTimeFormat('th-TH', {
+      timeZone: 'Asia/Bangkok',
       day: 'numeric',
       month: 'short',
       year: 'numeric'
@@ -70,8 +73,9 @@
     <div class="page-title">{data.selected.name}</div>
     <div class="page-sub">รายการยาในจุดนี้ เรียงตามวันใกล้หมดอายุ</div>
 
-    {#if data.message || form?.message}
-      <p class:ok={!!data.message} class:error={!data.message} class="status-note">{data.message || form.message}</p>
+    {#if form?.message || data.message}
+      {@const isOk = !form?.message}
+      <p class:ok={isOk} class:error={!isOk} class="status-note">{form?.message || data.message}</p>
     {/if}
 
     <div id="stItems">

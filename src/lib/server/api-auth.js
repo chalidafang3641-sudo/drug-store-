@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { isD1, pool } from './postgres.js';
+import { pool } from './postgres.js';
 import { SESSION_HOURS } from './api-runtime.js';
 
 export const ROLES = {
@@ -46,10 +46,9 @@ export async function apiLogin(username, password) {
     [user.id, expiresAt]
   );
   await pool.query('UPDATE app_users SET last_login = now() WHERE id = $1', [user.id]);
-  const pruneSql = isD1()
-    ? "DELETE FROM sessions WHERE julianday(CASE WHEN expires_at LIKE '%+00' THEN expires_at || ':00' ELSE expires_at END) <= julianday('now')"
-    : 'DELETE FROM sessions WHERE expires_at <= now()';
-  await pool.query(pruneSql).catch(() => {});
+  await pool.query(
+    "DELETE FROM sessions WHERE julianday(CASE WHEN expires_at LIKE '%+00' THEN expires_at || ':00' ELSE expires_at END) <= julianday('now')"
+  ).catch(() => {});
   return { status: 'success', token: session.rows[0].code_id, user: publicUser(user) };
 }
 

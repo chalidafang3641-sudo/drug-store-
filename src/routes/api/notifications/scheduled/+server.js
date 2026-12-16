@@ -1,8 +1,10 @@
 import { readConfig, configOut } from '$lib/server/api-config.js';
+import { logError } from '$lib/server/api-helpers.js';
 import { pool } from '$lib/server/postgres.js';
 import { dispatchScheduledNotifications } from '$lib/server/notification-schedule.js';
 import { runNotificationDispatch } from '$lib/server/api.js';
 import { runtimeVar } from '$lib/server/platform.js';
+import { safeEqual } from '$lib/server/secret-compare.js';
 
 export async function POST({ request }) {
   return handleScheduledRequest(request, runtimeVar('NOTIFY_SCHEDULE_SECRET'), 'cloudflare');
@@ -13,7 +15,8 @@ export async function GET() {
 }
 
 async function handleScheduledRequest(request, secret, source) {
-  if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) {
+  const auth = request.headers.get('authorization') || '';
+  if (!secret || !safeEqual(auth, `Bearer ${secret}`)) {
     return Response.json({ ok: false }, { status: 401 });
   }
   try {
@@ -29,8 +32,9 @@ async function handleScheduledRequest(request, secret, source) {
     });
     console.info('Scheduled notifications', { source, ...result });
     return Response.json(result, { status: result.ok ? 200 : 502 });
-  } catch {
-    console.error('Scheduled notifications failed');
+  } catch (err) {
+    await logError('notifications:scheduled', err);
+    console.error('Scheduled notifications failed:', err instanceof Error ? err.name : 'unknown');
     return Response.json({ ok: false }, { status: 500 });
   }
 }

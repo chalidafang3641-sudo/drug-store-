@@ -49,17 +49,6 @@ const TAB_PERMISSIONS = {
   report: ['view']
 };
 
-const DEFAULT_CONFIG = {
-  hospital_name: '',
-  default_receive_location_id: '',
-  display_be: false,
-  expiry_thresholds: {
-    critical: 35,
-    high: 60,
-    medium: 120
-  }
-};
-
 async function api(action, token, params = {}) {
   return handleApiPayload({ action, token, ...params });
 }
@@ -68,7 +57,10 @@ export async function load({ locals, url }) {
   const user = requirePermission(locals, ['view']);
 
   const tab = url.searchParams.get('tab') || 'menu';
-  if (!hasPermission(user, TAB_PERMISSIONS[tab] || ['view'])) {
+  if (!Object.hasOwn(TAB_PERMISSIONS, tab)) {
+    redirect(303, '/settings?tab=menu');
+  }
+  if (!hasPermission(user, TAB_PERMISSIONS[tab])) {
     redirect(303, '/settings?tab=menu&message=' + encodeURIComponent('ไม่มีสิทธิ์เข้าเมนูนี้'));
   }
   const selectedLocationId = url.searchParams.get('location_id') || '';
@@ -103,12 +95,20 @@ export async function load({ locals, url }) {
       : Promise.resolve({ status: 'skipped', data: [] })
   ]);
 
-  if (needsLocations && locations.status !== 'success') {
-    redirect(303, '/login');
-  }
-
-  if (needsSelectedItems && selectedItems.status !== 'success') {
-    error(503, 'โหลดรายการตรวจนับไม่สำเร็จ กรุณาลองอีกครั้ง');
+  const required = [
+    [needsLocations, locations, 'โหลดรายการสถานที่ไม่สำเร็จ กรุณาลองอีกครั้ง'],
+    [needsHistory, history, 'โหลดประวัติการเคลื่อนไหวไม่สำเร็จ กรุณาลองอีกครั้ง'],
+    [needsConfig, config, 'โหลดการตั้งค่าระบบไม่สำเร็จ กรุณาลองอีกครั้ง'],
+    [needsUsers, users, 'โหลดรายการผู้ใช้ไม่สำเร็จ กรุณาลองอีกครั้ง'],
+    [needsDrugs, drugs, 'โหลดรายการยาไม่สำเร็จ กรุณาลองอีกครั้ง'],
+    [needsNotification, notification, 'โหลดการตั้งค่าการแจ้งเตือนไม่สำเร็จ กรุณาลองอีกครั้ง'],
+    [needsSelectedItems, selectedItems, 'โหลดรายการตรวจนับไม่สำเร็จ กรุณาลองอีกครั้ง']
+  ];
+  for (const [needed, res, message] of required) {
+    if (needed && res.status !== 'success') {
+      if (res.code === 'AUTH') redirect(303, '/login');
+      error(503, message);
+    }
   }
 
   const locationList = locations.data || [];
@@ -149,7 +149,7 @@ export async function load({ locals, url }) {
     reportThresholds: tab === 'report' ? (await pool.query(
       'SELECT expiry_critical_days AS critical, expiry_high_days AS high, expiry_medium_days AS medium FROM app_config WHERE id = TRUE'
     )).rows[0] : null,
-    config: config.status === 'success' ? config.config : DEFAULT_CONFIG,
+    config: config.status === 'success' ? config.config : null,
     notification: notification.status === 'success' ? notification.notification : null,
     notificationSchedule: notification.status === 'success' ? notification.schedule : null,
     users: userList
@@ -441,12 +441,13 @@ export const actions = {
     requirePermission(locals, ['drug']);
 
     const form = await request.formData();
+    const rawMinQty = String(form.get('min_qty') ?? '').trim();
     const payload = {
       id: String(form.get('id') || ''),
       name: String(form.get('name') || '').trim(),
       code: String(form.get('code') || '').trim(),
       unit: String(form.get('unit') || '').trim(),
-      min_qty: Number(form.get('min_qty') || 0),
+      min_qty: rawMinQty === '' ? 0 : Number(rawMinQty),
       default_location_id: String(form.get('default_location_id') || ''),
       require_lot: form.get('require_lot') === 'on',
       image_file_id: String(form.get('image_file_id') || ''),

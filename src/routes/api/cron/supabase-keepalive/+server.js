@@ -1,12 +1,13 @@
 import { json } from '@sveltejs/kit';
 import { pingDatabase } from '$lib/server/keepalive.js';
 import { runtimeVar } from '$lib/server/platform.js';
+import { safeEqual } from '$lib/server/secret-compare.js';
 
 function isAuthorized(request) {
   const cronSecret = runtimeVar('CRON_SECRET');
   const authHeader = request.headers.get('authorization') || '';
 
-  return Boolean(cronSecret) && authHeader === `Bearer ${cronSecret}`;
+  return Boolean(cronSecret) && safeEqual(authHeader, `Bearer ${cronSecret}`);
 }
 
 export async function GET({ request }) {

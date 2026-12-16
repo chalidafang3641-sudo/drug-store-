@@ -40,9 +40,12 @@
   }
 
   function todayLocal() {
-    const now = new Date();
-    const offsetMs = now.getTimezoneOffset() * 60000;
-    return new Date(now.getTime() - offsetMs).toISOString().slice(0, 10);
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Bangkok',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
   }
 
   function bindScannerInput(input, onScan, options = {}) {
@@ -79,18 +82,21 @@
     input.dataset.scanBound = 'true';
   }
 
+  $: thresholds = data.branding?.thresholds || {};
+
   function expiryBucket(daysLeft) {
-    if (daysLeft <= 30) return { cls: 'chip-crit', label: 'ใกล้หมดมาก' };
-    if (daysLeft <= 60) return { cls: 'chip-high', label: 'ใกล้หมด' };
-    if (daysLeft <= 120) return { cls: 'chip-med', label: 'ควรเฝ้าระวัง' };
+    if (daysLeft <= (thresholds.critical ?? 35)) return { cls: 'chip-crit', label: 'ใกล้หมดมาก' };
+    if (daysLeft <= (thresholds.high ?? 60)) return { cls: 'chip-high', label: 'ใกล้หมด' };
+    if (daysLeft <= (thresholds.medium ?? 120)) return { cls: 'chip-med', label: 'ควรเฝ้าระวัง' };
     return { cls: 'chip-safe', label: 'ยังปลอดภัย' };
   }
 
   function daysToExpiry(value) {
     if (!value) return 9999;
-    const now = new Date();
-    const target = new Date(value);
-    return Math.ceil((target.getTime() - now.getTime()) / 86400000);
+    const targetMs = Date.parse(`${String(value).slice(0, 10)}T00:00:00Z`);
+    const todayMs = Date.parse(`${todayLocal()}T00:00:00Z`);
+    if (Number.isNaN(targetMs) || Number.isNaN(todayMs)) return 9999;
+    return Math.round((targetMs - todayMs) / 86400000);
   }
 
   function formatDate(value) {
@@ -98,6 +104,7 @@
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return value;
     return new Intl.DateTimeFormat('th-TH', {
+      timeZone: 'Asia/Bangkok',
       day: 'numeric',
       month: 'short',
       year: 'numeric'
@@ -400,7 +407,10 @@
           <label for="rLoc">สถานที่เก็บ</label>
           <select id="rLoc" name="location_id" required>
             {#each data.locations as location}
-              <option value={location.id} selected={(formValues.location_id || data.defaultLocationId) === location.id}>
+              <option
+                value={location.id}
+                selected={(form?.values?.location_id || selectedDrug.default_location_id || data.defaultLocationId) === location.id}
+              >
                 {location.name}
               </option>
             {/each}

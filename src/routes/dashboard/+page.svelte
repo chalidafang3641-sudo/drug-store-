@@ -33,6 +33,7 @@
   let searchTimer;
 
   const today = new Date().toLocaleDateString('th-TH', {
+    timeZone: 'Asia/Bangkok',
     weekday: 'long',
     day: 'numeric',
     month: 'long'
@@ -50,6 +51,7 @@
   function formatDate(value) {
     if (!value) return '';
     return new Date(value).toLocaleDateString('th-TH', {
+      timeZone: 'Asia/Bangkok',
       day: '2-digit',
       month: 'short',
       year: 'numeric'

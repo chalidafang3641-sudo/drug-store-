@@ -1,5 +1,5 @@
 import { pool } from './postgres.js';
-import { fileUrl, logError, resolveCodeId, toIso } from './api-helpers.js';
+import { fileUrl, logError, toIso } from './api-helpers.js';
 
 export async function readConfig() {
   const { rows } = await pool.query(
@@ -74,9 +74,25 @@ export async function apiGetConfig() {
 
 export async function apiSaveConfig(patch = {}) {
   const config = await readConfig();
-  const defaultReceiveLocationId = patch.default_receive_location_id !== undefined
-    ? await resolveCodeId('locations', patch.default_receive_location_id)
-    : config.default_receive_location_id;
+  const hasLocationPatch = patch.default_receive_location_id !== undefined;
+  const requestedLocationCode = hasLocationPatch ? String(patch.default_receive_location_id || '').trim() : '';
+  let defaultReceiveLocationId = config.default_receive_location_id;
+
+  if (hasLocationPatch) {
+    if (requestedLocationCode) {
+      const { rows } = await pool.query(
+        'SELECT id FROM locations WHERE code_id = $1 AND active',
+        [requestedLocationCode]
+      );
+      if (!rows[0]) {
+        return { status: 'error', message: 'ไม่พบสถานที่รับเข้าเริ่มต้น' };
+      }
+      defaultReceiveLocationId = rows[0].id;
+    } else {
+      defaultReceiveLocationId = null;
+    }
+  }
+
   const next = {
     hospital_name: patch.hospital_name !== undefined ? String(patch.hospital_name).trim() : config.hospital_name,
     default_receive_location_id: defaultReceiveLocationId,
@@ -99,6 +115,13 @@ export async function apiSaveConfig(patch = {}) {
        WHERE id = TRUE`,
       [next.hospital_name, next.default_receive_location_id, next.display_be, next.critical, next.high, next.medium]
     );
+    if (hasLocationPatch) {
+      if (requestedLocationCode) {
+        await pool.query('INSERT INTO default_location_command(code) VALUES ($1)', [requestedLocationCode]);
+      } else {
+        await pool.query('UPDATE locations SET is_default_receive = FALSE WHERE active AND is_default_receive');
+      }
+    }
     return { status: 'success', message: 'บันทึกการตั้งค่าแล้ว', config: { hospital_name: next.hospital_name } };
   } catch (err) {
     await logError('saveConfig', err);

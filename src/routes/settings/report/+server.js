@@ -17,7 +17,12 @@ function esc(value) {
 
 function formatDate(value) {
   if (!value) return '';
-  return new Date(value).toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: 'numeric' });
+  return new Date(value).toLocaleDateString('th-TH', {
+    timeZone: 'Asia/Bangkok',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
 }
 
 function htmlDocument({ hospitalName, title, subtitle, columns, rows = [], groups, navigation = '' }) {
@@ -123,7 +128,7 @@ export async function GET({ locals, url }) {
         columns: result.columns || [],
         rows: result.rows || []
       }),
-      { headers: { 'content-type': 'text/html; charset=utf-8' } }
+      { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' } }
     );
   }
 
@@ -171,6 +176,6 @@ export async function GET({ locals, url }) {
       columns,
       groups
     }),
-    { headers: { 'content-type': 'text/html; charset=utf-8' } }
+    { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' } }
   );
 }

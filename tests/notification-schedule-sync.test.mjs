@@ -52,16 +52,31 @@ test('only Cloudflare schedules notifications; Vercel retains unrelated keepaliv
   assert.ok(!source.includes('syncNotificationSchedule'));
 });
 
-test('settings saves synchronize the Worker while status reads do not change its alarm', async t => {
+test('settings saves synchronize the Worker via service binding while status reads do not change its alarm', async () => {
+  const { bindPlatform, resetPlatform } = await import('../src/lib/server/platform.js');
   const { notificationScheduleStatus } = await import('../src/lib/server/notification-schedule-sync.js');
   const methods = [];
   const config = { notify_time: '08:00', notification_enabled: true };
-  t.mock.method(globalThis, 'fetch', async (_, options) => {
-    methods.push(options.method);
-    return Response.json({ state: 'active', time: '08:00' });
-  });
-  assert.equal((await notificationScheduleStatus(config, true)).state, 'active');
-  assert.equal((await notificationScheduleStatus(config)).state, 'active');
-  assert.equal((await notificationScheduleStatus({ ...config, notify_time: '09:00' })).state, 'unavailable');
-  assert.deepEqual(methods, ['POST', 'GET', 'GET']);
+  try {
+    resetPlatform();
+    assert.equal((await notificationScheduleStatus(config)).state, 'unavailable');
+
+    bindPlatform({
+      env: {
+        NOTIFY_CONTROL_KEY: 'ctrl-secret',
+        NOTIFY_SCHEDULER: {
+          async fetch(_, options) {
+            methods.push(options.method);
+            return Response.json({ state: 'active', time: '08:00' });
+          }
+        }
+      }
+    });
+    assert.equal((await notificationScheduleStatus(config, true)).state, 'active');
+    assert.equal((await notificationScheduleStatus(config)).state, 'active');
+    assert.equal((await notificationScheduleStatus({ ...config, notify_time: '09:00' })).state, 'unavailable');
+    assert.deepEqual(methods, ['POST', 'GET', 'GET']);
+  } finally {
+    resetPlatform();
+  }
 });

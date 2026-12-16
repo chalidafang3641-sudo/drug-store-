@@ -1,5 +1,19 @@
-export async function tick(env, fetcher = fetch, slot = '') {
+const encoder = new TextEncoder();
+
+function safeEqual(left, right) {
+  const a = encoder.encode(String(left ?? ''));
+  const b = encoder.encode(String(right ?? ''));
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+export async function tick(env, fetcher, slot = '') {
   if (!env.NOTIFY_SCHEDULE_SECRET) throw new Error('Scheduler secret missing');
+  if (typeof fetcher !== 'function') throw new Error('APP service binding missing');
   const url = new URL(env.NOTIFICATION_URL);
   if (url.protocol !== 'https:') throw new Error('HTTPS required');
   const response = await fetcher(url.href, {
@@ -63,7 +77,7 @@ export class StoreSchedule {
       }
       const localDay = ms => new Date(ms + 7 * 3600000).toISOString().slice(0,10);
       if (config.enabled && saved?.next && saved.time === config.time && localDay(saved.next) === localDay(now)) {
-        const fetcher = this.env.APP ? this.env.APP.fetch.bind(this.env.APP) : fetch;
+        const fetcher = this.env.APP?.fetch?.bind(this.env.APP);
         try { await tick(this.env, fetcher, localDay(now) + 'T' + saved.time); }
         catch (error) {
           if ((info?.retryCount ?? 0) < 6) throw error;
@@ -79,7 +93,7 @@ export default {
   fetch(request, env) {
     if (!request || !env?.CONTROL_KEY || new URL(request.url).pathname !== '/schedule' ||
         !['GET','POST'].includes(request.method) ||
-        request.headers.get('authorization') !== 'Bearer ' + env.CONTROL_KEY) return new Response(null,{status:404});
+        !safeEqual(request.headers.get('authorization') || '', 'Bearer ' + env.CONTROL_KEY)) return new Response(null,{status:404});
     return env.SCHEDULER.get(env.SCHEDULER.idFromName('drugstore')).fetch(request);
   }
 };

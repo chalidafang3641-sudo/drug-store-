@@ -1,7 +1,10 @@
+import { safeEqual } from './secret-compare.js';
+
 export function createNotificationCron({ dispatch, getSecret, log = console.info }) {
   return async function GET({ request }) {
     const secret = getSecret();
-    if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) {
+    const auth = request.headers.get('authorization') || '';
+    if (!secret || !safeEqual(auth, `Bearer ${secret}`)) {
       return Response.json({ ok: false, message: 'Unauthorized' }, { status: 401 });
     }
 

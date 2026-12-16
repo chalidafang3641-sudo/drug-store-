@@ -6,8 +6,10 @@
 
   let selectedItemId = form?.values?.item_id || data.selectedItemId || '';
   let exchangeSubmitting = false;
+  let qtyInput;
 
-  $: values = form?.values || { item_id: '', to_location_id: '', qty: 1 };
+  $: thresholds = data.branding?.thresholds || {};
+  $: values = form?.values || { item_id: '', to_location_id: '' };
   $: if (!selectedItemId && (form?.values?.item_id || data.selectedItemId)) {
     selectedItemId = form?.values?.item_id || data.selectedItemId;
   }
@@ -17,10 +19,16 @@
     : data.locations;
 
   function expiryBucket(days) {
-    if (days <= 30) return { cls: 'chip-crit', label: 'ใกล้หมดมาก' };
-    if (days <= 60) return { cls: 'chip-high', label: 'ใกล้หมด' };
-    if (days <= 120) return { cls: 'chip-med', label: 'ควรเฝ้าระวัง' };
+    if (days <= (thresholds.critical ?? 35)) return { cls: 'chip-crit', label: 'ใกล้หมดมาก' };
+    if (days <= (thresholds.high ?? 60)) return { cls: 'chip-high', label: 'ใกล้หมด' };
+    if (days <= (thresholds.medium ?? 120)) return { cls: 'chip-med', label: 'ควรเฝ้าระวัง' };
     return { cls: 'chip-safe', label: 'ยังปลอดภัย' };
+  }
+
+  function adjustQty(delta, maxQty) {
+    if (!qtyInput) return;
+    const current = parseInt(qtyInput.value, 10) || 1;
+    qtyInput.value = String(Math.min(maxQty, Math.max(1, current + delta)));
   }
 
   function drugThumb(imageUrl) {
@@ -115,22 +123,26 @@
             <button
               class="qty-btn"
               type="button"
-              onclick={() => {
-                const input = document.getElementById('exQty');
-                input.value = String(Math.max(1, (parseInt(input.value, 10) || 1) - 1));
-              }}
+              onclick={() => adjustQty(-1, selectedItem.qty)}
             >
               -
             </button>
-            <input id="exQty" name="qty" type="number" min="1" max={selectedItem.qty} inputmode="numeric" value={values.qty || selectedItem.qty} required />
+            <input
+              bind:this={qtyInput}
+              id="exQty"
+              name="qty"
+              type="number"
+              min="1"
+              max={selectedItem.qty}
+              inputmode="numeric"
+              value={form?.values?.qty ?? 1}
+              required
+            />
             <span class="qty-unit">/ {selectedItem.qty}</span>
             <button
               class="qty-btn"
               type="button"
-              onclick={() => {
-                const input = document.getElementById('exQty');
-                input.value = String(Math.min(selectedItem.qty, (parseInt(input.value, 10) || 0) + 1));
-              }}
+              onclick={() => adjustQty(1, selectedItem.qty)}
             >
               +
             </button>

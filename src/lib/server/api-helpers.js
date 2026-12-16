@@ -1,7 +1,24 @@
+import { Buffer } from 'node:buffer';
 import { daysUntilExpiry } from './expiry-date.js';
 import { pool } from './postgres.js';
-import { isHosted, publicBaseUrl } from './api-runtime.js';
-import { imageBucket, imageKv, runtimeVar } from './platform.js';
+import { publicBaseUrl } from './api-runtime.js';
+import { imageKv } from './platform.js';
+
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const ALLOWED_MIME_TO_EXT = new Map([
+  ['image/png', '.png'],
+  ['image/jpeg', '.jpg'],
+  ['image/jpg', '.jpg'],
+  ['image/webp', '.webp'],
+  ['image/svg+xml', '.svg']
+]);
+const ALLOWED_EXT_TO_MIME = new Map([
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.webp', 'image/webp'],
+  ['.svg', 'image/svg+xml']
+]);
 
 export function itemSelectSql(where) {
   return `SELECT i.*, d.code_id AS drug_code_id, d.name AS drug_name, d.image_file_id,
@@ -119,61 +136,27 @@ export async function resolveCodeId(table, codeId, client = pool) {
 
 export async function saveUpload(base64, filename = '', prefix = 'file') {
   if (!base64) throw new Error('ไม่พบไฟล์รูป');
-  const match = String(base64).match(/^data:(.+?);base64,(.+)$/);
+  const match = String(base64).match(/^data:([^;]+);base64,(.+)$/);
   const body = match ? match[2] : String(base64);
-  const mime = match?.[1] || '';
+  const mime = (match?.[1] || '').toLowerCase().trim();
   const ext = extensionFor(filename, mime);
-  const id = `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}${ext}`;
   const bytes = Buffer.from(body, 'base64');
+  if (!bytes.length) throw new Error('ไฟล์รูปภาพว่างเปล่าหรือไม่ถูกต้อง');
+  if (bytes.length > MAX_UPLOAD_BYTES) throw new Error('ไฟล์รูปต้องไม่เกิน 5MB');
 
   const kv = imageKv();
-  if (kv) {
-    const bucket = prefix === 'logo' ? 'branding' : 'drug-images';
-    const key = `drugstore-images/${bucket}/${prefix}/${id}`;
-    const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    await kv.put(key, arrayBuffer, {
-      metadata: { contentType: mimeForExt(ext) }
-    });
-    return { id: `/api/images/${key.split('/').map(encodeURIComponent).join('/')}` };
+  if (!kv) {
+    throw new Error('ยังไม่ได้ตั้งค่า Cloudflare KV (IMAGES_KV) สำหรับเก็บรูปภาพ');
   }
 
-  const r2 = imageBucket();
-  if (r2) {
-    const bucket = prefix === 'logo' ? 'branding' : 'drug-images';
-    const key = `drugstore-images/${bucket}/${prefix}/${id}`;
-    await r2.put(key, bytes, {
-      httpMetadata: { contentType: mimeForExt(ext) }
-    });
-    return { id: `/api/images/${key.split('/').map(encodeURIComponent).join('/')}` };
-  }
-
-  const blobToken = runtimeVar('drugs_READ_WRITE_TOKEN') || runtimeVar('BLOB_READ_WRITE_TOKEN');
-  if (blobToken) {
-    const { put } = await import('@vercel/blob');
-    const bucket = prefix === 'logo' ? 'branding' : 'drug-images';
-    const blob = await put(`drugstore-images/${bucket}/${prefix}/${id}`, bytes, {
-      access: 'private',
-      token: blobToken,
-      contentType: mimeForExt(ext),
-      addRandomSuffix: true,
-      allowOverwrite: false
-    });
-    return { id: `/api/images/${blob.pathname.split('/').map(encodeURIComponent).join('/')}` };
-  }
-
-  if (isHosted()) {
-    throw new Error('ยังไม่ได้ตั้งค่า Vercel Blob หรือ Cloudflare R2 สำหรับอัปโหลดรูป');
-  }
-
-  const [{ default: fs }, { default: path }, { fileURLToPath }] = await Promise.all([
-    import(/* @vite-ignore */ 'node:fs/promises'),
-    import(/* @vite-ignore */ 'node:path'),
-    import(/* @vite-ignore */ 'node:url')
-  ]);
-  const uploadDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../uploads');
-  await fs.mkdir(uploadDir, { recursive: true });
-  await fs.writeFile(path.join(uploadDir, id), bytes);
-  return { id };
+  const id = `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}${ext}`;
+  const bucket = prefix === 'logo' ? 'branding' : 'drug-images';
+  const key = `drugstore-images/${bucket}/${prefix}/${id}`;
+  const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  await kv.put(key, arrayBuffer, {
+    metadata: { contentType: mimeForExt(ext) }
+  });
+  return { id: `/api/images/${key.split('/').map(encodeURIComponent).join('/')}` };
 }
 
 export function fileUrl(id) {
@@ -207,8 +190,9 @@ export function toIso(value) {
 }
 
 export function exportName(kind, from, to) {
-  const nameMap = { receive: 'รับเข้า', stock: 'สต็อกคงเหลือ', all: 'การเคลื่อนไหว' };
-  return `TheWatcher_${nameMap[kind] || kind}${from ? `_${from}` : ''}${to && to !== from ? `_ถึง_${to}` : ''}.xlsx`;
+  const nameMap = { receive: 'receive', stock: 'stock', all: 'movements' };
+  const safeKind = nameMap[kind] || 'export';
+  return `TheWatcher_${safeKind}${from ? `_${from}` : ''}${to && to !== from ? `_to_${to}` : ''}.csv`;
 }
 
 export function now() {
@@ -232,18 +216,21 @@ export async function rollbackResult(client, result) {
 }
 
 function extensionFor(filename, mime) {
+  if (mime) {
+    const extFromMime = ALLOWED_MIME_TO_EXT.get(mime);
+    if (!extFromMime) {
+      throw new Error('รองรับเฉพาะไฟล์รูปภาพ PNG, JPG, WEBP หรือ SVG');
+    }
+    return extFromMime;
+  }
   const match = String(filename || '').toLowerCase().match(/(\.[a-z0-9]+)$/);
   const ext = match ? match[1] : '';
-  if (['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) return ext;
-  if (mime === 'image/jpeg') return '.jpg';
-  if (mime === 'image/webp') return '.webp';
-  if (mime === 'image/svg+xml') return '.svg';
-  return '.png';
+  if (ALLOWED_EXT_TO_MIME.has(ext)) return ext === '.jpeg' ? '.jpg' : ext;
+  throw new Error('รองรับเฉพาะไฟล์รูปภาพ PNG, JPG, WEBP หรือ SVG');
 }
 
 function mimeForExt(ext) {
-  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
-  if (ext === '.webp') return 'image/webp';
-  if (ext === '.svg') return 'image/svg+xml';
-  return 'image/png';
+  const mime = ALLOWED_EXT_TO_MIME.get(ext);
+  if (!mime) throw new Error('รองรับเฉพาะไฟล์รูปภาพ PNG, JPG, WEBP หรือ SVG');
+  return mime;
 }

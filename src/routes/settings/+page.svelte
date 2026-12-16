@@ -142,13 +142,36 @@
   };
 
   function formatDate(value) {
-    return value ? new Date(value).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+    return value
+      ? new Date(value).toLocaleString('th-TH', {
+          timeZone: 'Asia/Bangkok',
+          day: '2-digit',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit'
+        })
+      : '';
+  }
+
+  function formatExpiryDate(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    return date.toLocaleDateString('th-TH', {
+      timeZone: 'Asia/Bangkok',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
   }
 
   function today() {
-    const now = new Date();
-    const offsetMs = now.getTimezoneOffset() * 60000;
-    return new Date(now.getTime() - offsetMs).toISOString().slice(0, 10);
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Bangkok',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
   }
 
   function exportHref(result) {
@@ -256,11 +279,9 @@
     }
 
     if (preset === 'month') {
-      const now = new Date();
-      const offsetMs = now.getTimezoneOffset() * 60000;
-      const localNow = new Date(now.getTime() - offsetMs);
-      exportFrom = `${localNow.getFullYear()}-${String(localNow.getMonth() + 1).padStart(2, '0')}-01`;
-      exportTo = localNow.toISOString().slice(0, 10);
+      const current = today();
+      exportFrom = `${current.slice(0, 8)}01`;
+      exportTo = current;
     }
   }
 
@@ -509,8 +530,9 @@
     </div>
   {/if}
 
-  {#if data.message || form?.message}
-    <p class:ok={!!data.message || form?.ok} class:error={!!form?.message && !form?.ok} class="status-note">{data.message || form.message}</p>
+  {#if form?.message || data.message}
+    {@const isOk = form?.message ? Boolean(form.ok) : true}
+    <p class:ok={isOk} class:error={!isOk} class="status-note">{form?.message || data.message}</p>
   {/if}
 
   {#if data.tab === 'menu'}
@@ -1519,7 +1541,7 @@
                 <div class="audit-copy">
                   <strong>{item.drug_name}</strong>
                   <span>
-                    {#if item.lot_no}Lot {item.lot_no} · {/if}ระบบมี {item.qty}{#if item.expiry_date} · หมดอายุ {formatDate(item.expiry_date)}{/if}
+                    {#if item.lot_no}Lot {item.lot_no} · {/if}ระบบมี {item.qty}{#if item.expiry_date} · หมดอายุ {formatExpiryDate(item.expiry_date)}{/if}
                   </span>
                 </div>
                 <form method="POST" action={`${auditLocationHref(data.selectedLocation.id)}&/adjust`} use:enhance={enhanceAuditRow} class="audit-form">

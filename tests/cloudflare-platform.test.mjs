@@ -28,27 +28,6 @@ function createMockD1(handler) {
   };
 }
 
-function createMockR2() {
-  const store = new Map();
-  return {
-    store,
-    async put(key, value, options = {}) {
-      store.set(key, {
-        bytes: new Uint8Array(value),
-        httpMetadata: options.httpMetadata || {}
-      });
-    },
-    async get(key) {
-      const entry = store.get(key);
-      if (!entry) return null;
-      return {
-        body: new Blob([entry.bytes]).stream(),
-        httpMetadata: entry.httpMetadata
-      };
-    }
-  };
-}
-
 test('Cloudflare D1 binding executes queries directly with boolean and JSON coercion', async () => {
   try {
     const db = createMockD1((sql, params) => {
@@ -80,33 +59,6 @@ test('Cloudflare D1 binding executes queries directly with boolean and JSON coer
   }
 });
 
-test('Cloudflare R2 binding uploads and serves images with the same /api/images/ namespace', async () => {
-  try {
-    const r2 = createMockR2();
-    bindPlatform({ env: { IMAGES: r2 } });
-
-    const payload = Buffer.from('fake-png-bytes').toString('base64');
-    const saved = await saveUpload(`data:image/png;base64,${payload}`, 'logo.png', 'logo');
-    assert.match(saved.id, /^\/api\/images\/drugstore-images\/branding\/logo\/logo_.*\.png$/);
-
-    const pathname = saved.id.slice('/api/images/'.length);
-    const res = await serveBlobImage(pathname);
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get('content-type'), 'image/png');
-    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
-    assert.equal(await res.text(), 'fake-png-bytes');
-
-    assert.equal((await serveBlobImage('drugstore-images/branding/missing.png')).status, 404);
-
-    await r2.put('drugstore-images/branding/bad.png', Buffer.from('<script>'), {
-      httpMetadata: { contentType: 'text/html' }
-    });
-    assert.equal((await serveBlobImage('drugstore-images/branding/bad.png')).status, 404);
-  } finally {
-    resetPlatform();
-  }
-});
-
 test('Cloudflare KV binding uploads and serves images with the same /api/images/ namespace', async () => {
   const store = new Map();
   const kv = {
@@ -130,6 +82,7 @@ test('Cloudflare KV binding uploads and serves images with the same /api/images/
     const res = await serveBlobImage(pathname);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'image/webp');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(await res.text(), 'fake-webp-bytes');
 
     assert.equal((await serveBlobImage('drugstore-images/branding/missing.webp')).status, 404);

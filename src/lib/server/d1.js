@@ -48,17 +48,7 @@ export const d1 = {
       const results = local.prepare(stmt.sql).all(...stmt.params);
       result = { results, meta: { changes: local.prepare('SELECT changes() AS n').get().n } };
     } else {
-      const serviceUrl = runtimeVar('D1_SERVICE_URL');
-      const serviceKey = runtimeVar('D1_SERVICE_KEY');
-      if (!serviceUrl || !serviceKey) throw new Error('Missing D1 configuration');
-      const response = await fetch(serviceUrl, {
-        method: 'POST', redirect: 'manual',
-        headers: { authorization: 'Bearer ' + serviceKey, 'content-type': 'application/json' },
-        body: JSON.stringify(stmt)
-      });
-      if (!response.ok) throw new Error('D1 query failed (' + response.status + ')');
-      result = await response.json();
-      if (!result.success) throw new Error('D1 query failed');
+      throw new Error('Missing Cloudflare D1 binding');
     }
 
     const rows = result.results || [];

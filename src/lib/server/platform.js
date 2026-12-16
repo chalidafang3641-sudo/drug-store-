@@ -16,10 +16,6 @@ export function imageKv() {
   return envRef?.IMAGES_KV || null;
 }
 
-export function imageBucket() {
-  return envRef?.IMAGES || null;
-}
-
 export function notifySchedulerService() {
   return envRef?.NOTIFY_SCHEDULER || null;
 }

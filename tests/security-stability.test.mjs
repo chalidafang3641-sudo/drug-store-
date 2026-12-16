@@ -152,8 +152,10 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
   try {
     const { handleApiPayload } = await vite.ssrLoadModule('/src/lib/server/api.js');
     const { toIso } = await vite.ssrLoadModule('/src/lib/server/api-helpers.js');
-    const { GET: apiGet } = await vite.ssrLoadModule('/src/routes/api/+server.js');
-    const { actions: settingsActions } = await vite.ssrLoadModule('/src/routes/settings/+page.server.js');
+    const { GET: apiGet, POST: apiPost } = await vite.ssrLoadModule('/src/routes/api/+server.js');
+    const { GET: exportGet } = await vite.ssrLoadModule('/src/routes/settings/export/+server.js');
+    const { GET: runGet, POST: runPost } = await vite.ssrLoadModule('/src/routes/api/notifications/run/+server.js');
+    const { actions: settingsActions, load: settingsLoad } = await vite.ssrLoadModule('/src/routes/settings/+page.server.js');
 
     // 1. P0: apiGetNotifyConfig redacts secret tokens while preserving has_* flags
     const notifyCfg = await handleApiPayload({ action: 'getNotifyConfig', token: 'tok_admin' });
@@ -163,13 +165,56 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     assert.equal(notifyCfg.notification.telegram_bot_token, undefined);
     assert.equal(notifyCfg.notification.line_token, undefined);
 
-    // 2. P0: GET /api rejects login & mutations with 405, allows ping & branding
+    // 2. P0: GET /api rejects login & mutations with 405, allows ping & branding; POST /api blocks login bypass
     const badGet = await apiGet({ url: new URL('http://localhost/api?action=login&username=admin&password=x') });
     assert.equal(badGet.status, 405);
     const okPing = await apiGet({ url: new URL('http://localhost/api?action=ping') });
     assert.equal(okPing.status, 200);
+    const badPostLogin = await apiPost({
+      request: new Request('http://localhost/api', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'login', username: 'admin', password: 'x' })
+      })
+    });
+    assert.equal(badPostLogin.status, 405);
 
-    // 3. P0: Open redirect blocked in settings actions
+    // 2b. P0: /api/notifications/run never falls back to CRON_SECRET, blocks GET and ?secret=
+    process.env.CRON_SECRET = 'cron-only-secret';
+    delete process.env.NOTIFY_RUN_SECRET;
+    assert.equal((await runGet()).status, 405);
+    const runNoSecret = await runPost({
+      request: new Request('http://localhost/api/notifications/run?secret=cron-only-secret', {
+        method: 'POST',
+        headers: { 'x-cron-secret': 'cron-only-secret' }
+      })
+    });
+    assert.equal(runNoSecret.status, 501);
+    process.env.NOTIFY_RUN_SECRET = 'explicit-run-secret';
+    const runQuerySecret = await runPost({
+      request: new Request('http://localhost/api/notifications/run?secret=explicit-run-secret', { method: 'POST' })
+    });
+    assert.equal(runQuerySecret.status, 401);
+    delete process.env.NOTIFY_RUN_SECRET;
+    delete process.env.CRON_SECRET;
+
+    // 2c. P0: CSV export returns 200 with valid ASCII Content-Disposition, no-store, and formula escaping
+    db.prepare("INSERT INTO drugs (id, code_id, name, unit, active) VALUES (2, 'drug_formula', '=CMD()', 'tab', 1)").run();
+    db.prepare("INSERT INTO items (id, code_id, drug_id, location_id, lot_no, expiry_date, qty, status) VALUES (1, 'item_1', 2, 1, '+LOT1', '2020-01-01', 5, 'active')").run();
+    const csvRes = await exportGet({
+      locals: { user: { permissions: ['*'] }, token: 'tok_admin' },
+      url: new URL('http://localhost/settings/export?kind=stock')
+    });
+    assert.equal(csvRes.status, 200);
+    assert.equal(csvRes.headers.get('cache-control'), 'private, no-store');
+    assert.match(csvRes.headers.get('content-disposition'), /^attachment; filename="TheWatcher_stock\.csv"$/);
+    const csvText = await csvRes.text();
+    assert.ok(csvText.includes(`"'=CMD()"`));
+    assert.ok(csvText.includes(`"'+LOT1"`));
+    // Negative days (numeric column) should NOT be prefixed with apostrophe
+    assert.match(csvText, /"-\d+"/);
+
+    // 3. P0: Open redirect blocked in settings actions & unknown tab rejected (no fallback)
     const form = new FormData();
     form.set('name', 'Test Loc');
     form.set('redirect_to', 'https://evil.example/steal');
@@ -180,14 +225,44 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
       }),
       (err) => err?.status === 303 && err?.location.startsWith('/settings?tab=locations')
     );
+    await assert.rejects(
+      () => settingsLoad({
+        locals: { user: { permissions: ['view'] }, token: 'tok_admin' },
+        url: new URL('http://localhost/settings?tab=nonexistent')
+      }),
+      (err) => err?.status === 303 && err?.location === '/settings?tab=menu'
+    );
 
-    // 4. P1: Duplicate username (case-insensitive) returns clean error, NOT 500
+    // 4. P1: Duplicate username, invalid role (no staff fallback), short password on edit (no silent ignore), session revocation
     const dupCreate = await handleApiPayload({
       action: 'saveUser', token: 'tok_admin',
       user: { username: 'BUA', password: 'password123', role: 'staff' }
     });
     assert.equal(dupCreate.status, 'error');
     assert.equal(dupCreate.message, 'ชื่อผู้ใช้นี้มีอยู่แล้ว');
+
+    const badRole = await handleApiPayload({
+      action: 'saveUser', token: 'tok_admin',
+      user: { username: 'new_user', password: 'password123', role: 'superroot' }
+    });
+    assert.equal(badRole.status, 'error');
+    assert.equal(badRole.message, 'บทบาทไม่ถูกต้อง');
+
+    const shortPwEdit = await handleApiPayload({
+      action: 'saveUser', token: 'tok_admin',
+      user: { id: 'usr_bua', username: 'bua', role: 'pharmacist', password: '123' }
+    });
+    assert.equal(shortPwEdit.status, 'error');
+    assert.equal(shortPwEdit.message, 'ตั้งรหัสผ่านอย่างน้อย 4 ตัวอักษร');
+
+    db.prepare("INSERT INTO sessions (code_id, user_id, expires_at) VALUES ('tok_bua_old', 2, '2099-01-01T00:00:00.000Z')").run();
+    const resetPwEdit = await handleApiPayload({
+      action: 'saveUser', token: 'tok_admin',
+      user: { id: 'usr_bua', username: 'bua', role: 'pharmacist', password: 'newpass99', active: true }
+    });
+    assert.equal(resetPwEdit.status, 'success');
+    const buaSessions = db.prepare('SELECT code_id FROM sessions WHERE user_id = 2').all();
+    assert.equal(buaSessions.length, 0);
 
     const dupEdit = await handleApiPayload({
       action: 'saveUser', token: 'tok_admin',
@@ -196,7 +271,7 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     assert.equal(dupEdit.status, 'error');
     assert.equal(dupEdit.message, 'ชื่อผู้ใช้นี้มีอยู่แล้ว');
 
-    // 5. P1: Invalid min_qty and invalid default location return clean errors, NOT 500
+    // 5. P1: Invalid min_qty, invalid default location, and apiSaveConfig syncing locations.is_default_receive
     const badMinQty = await handleApiPayload({
       action: 'saveDrug', token: 'tok_admin',
       drug: { name: 'Bad Drug', min_qty: -5 }
@@ -210,11 +285,21 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     assert.equal(badDefaultLoc.status, 'error');
     assert.equal(badDefaultLoc.message, 'ไม่พบสถานที่');
 
+    const addedLoc = db.prepare("SELECT code_id FROM locations WHERE name = 'Test Loc'").get();
+    const saveCfgRes = await handleApiPayload({
+      action: 'saveConfig', token: 'tok_admin',
+      config: { default_receive_location_id: addedLoc.code_id }
+    });
+    assert.equal(saveCfgRes.status, 'success');
+    const locFlags = db.prepare('SELECT code_id, is_default_receive FROM locations WHERE active = 1').all();
+    assert.equal(locFlags.find((l) => l.code_id === addedLoc.code_id).is_default_receive, 1);
+    assert.equal(locFlags.find((l) => l.code_id === 'loc_1').is_default_receive, 0);
+
     // 6. P1: toIso normalizes D1 and legacy Postgres +00 strings to UTC ISO
     assert.equal(toIso('2026-12-15 08:28:31'), '2026-12-15T08:28:31Z');
     assert.equal(toIso('2026-11-08 05:19:57.93916+00'), '2026-11-08T05:19:57.93916Z');
 
-    // 7. P1: Bangkok date range & time formatting in exportData (03:15 Bangkok == previous day 20:15 UTC)
+    // 7. P1: Bangkok date range & invalid calendar dates rejected cleanly (no 500 RangeError)
     const exported = await handleApiPayload({
       action: 'exportData', token: 'tok_admin',
       kind: 'receive', from: '2026-12-16', to: '2026-12-16'
@@ -223,7 +308,25 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     assert.equal(exported.count, 1);
     assert.equal(exported.rows[0][1], '03:15');
 
-    // 8. P1: Case-insensitive login + automatic expired session pruning
+    const badExportDate1 = await handleApiPayload({
+      action: 'exportData', token: 'tok_admin',
+      kind: 'receive', from: '2026-99-99', to: '2026-12-16'
+    });
+    assert.equal(badExportDate1.status, 'error');
+    const badExportDate2 = await handleApiPayload({
+      action: 'exportData', token: 'tok_admin',
+      kind: 'receive', from: '2026-02-31', to: '2026-03-05'
+    });
+    assert.equal(badExportDate2.status, 'error');
+
+    const badReceiveDate = await handleApiPayload({
+      action: 'receiveItem', token: 'tok_admin',
+      drug_id: 'drug_1', location_id: 'loc_1', qty: 1, lot_no: 'L1', expiry_date: '2026-02-31'
+    });
+    assert.equal(badReceiveDate.status, 'error');
+    assert.equal(badReceiveDate.message, 'รูปแบบวันหมดอายุไม่ถูกต้อง');
+
+    // 8. P1: Case-insensitive login + automatic expired session pruning + changePassword revokes other sessions
     const loginRes = await handleApiPayload({ action: 'login', username: 'ADMIN', password: 'pass1234' });
     assert.equal(loginRes.status, 'success');
     const remainingSessions = db.prepare('SELECT code_id FROM sessions').all().map((r) => r.code_id);
@@ -231,6 +334,14 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     assert.equal(remainingSessions.includes('sess_iso_expired'), false);
     assert.equal(remainingSessions.includes('tok_admin'), true);
     assert.equal(remainingSessions.includes(loginRes.token), true);
+
+    const chgPw = await handleApiPayload({
+      action: 'changePassword', token: loginRes.token,
+      old_password: 'pass1234', new_password: 'newadmin99'
+    });
+    assert.equal(chgPw.status, 'success');
+    const afterChangeSessions = db.prepare('SELECT code_id FROM sessions WHERE user_id = 1').all().map((r) => r.code_id);
+    assert.deepEqual(afterChangeSessions, [loginRes.token]);
   } finally {
     db.close();
     await vite.close();
