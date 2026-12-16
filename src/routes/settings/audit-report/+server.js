@@ -19,7 +19,9 @@ export async function GET({ locals, url }) {
   const end = new Date(start.getTime() + 86400000);
   // Imported and D1-native timestamps use different text formats. Compare instants.
   const d1Mode = isD1();
-  const timestamp = d1Mode ? 'julianday(t.created_at)' : 't.created_at';
+  const timestamp = d1Mode
+    ? "julianday(CASE WHEN t.created_at LIKE '%+00' THEN t.created_at || ':00' ELSE t.created_at END)"
+    : 't.created_at';
   const lower = d1Mode ? 'julianday($2)' : '$2';
   const upper = d1Mode ? 'julianday($3)' : '$3';
   const [stock, adjustments] = await Promise.all([

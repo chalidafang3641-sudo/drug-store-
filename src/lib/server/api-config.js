@@ -1,5 +1,5 @@
 import { pool } from './postgres.js';
-import { fileUrl, resolveCodeId } from './api-helpers.js';
+import { fileUrl, logError, resolveCodeId, toIso } from './api-helpers.js';
 
 export async function readConfig() {
   const { rows } = await pool.query(
@@ -85,21 +85,23 @@ export async function apiSaveConfig(patch = {}) {
     high: patch.expiry_thresholds ? Number(patch.expiry_thresholds.high) : config.expiry_high_days,
     medium: patch.expiry_thresholds ? Number(patch.expiry_thresholds.medium) : config.expiry_medium_days
   };
+  if (!next.hospital_name) {
+    return { status: 'error', message: 'กรุณากรอกชื่อโรงพยาบาล' };
+  }
   if (!(next.critical > 0 && next.high > next.critical && next.medium > next.high)) {
     return { status: 'error', message: 'ช่วงเตือนต้องเรียงจากน้อยไปมาก' };
   }
-  await pool.query(
-    `UPDATE app_config
-     SET hospital_name = $1, default_receive_location_id = $2, display_be = $3,
-         expiry_critical_days = $4, expiry_high_days = $5, expiry_medium_days = $6
-     WHERE id = TRUE`,
-    [next.hospital_name, next.default_receive_location_id, next.display_be, next.critical, next.high, next.medium]
-  );
-  return { status: 'success', message: 'บันทึกการตั้งค่าแล้ว', config: { hospital_name: next.hospital_name } };
-}
-
-function toIso(value) {
-  if (!value) return '';
-  if (typeof value === 'string') return value;
-  return value.toISOString();
+  try {
+    await pool.query(
+      `UPDATE app_config
+       SET hospital_name = $1, default_receive_location_id = $2, display_be = $3,
+           expiry_critical_days = $4, expiry_high_days = $5, expiry_medium_days = $6
+       WHERE id = TRUE`,
+      [next.hospital_name, next.default_receive_location_id, next.display_be, next.critical, next.high, next.medium]
+    );
+    return { status: 'success', message: 'บันทึกการตั้งค่าแล้ว', config: { hospital_name: next.hospital_name } };
+  } catch (err) {
+    await logError('saveConfig', err);
+    return { status: 'error', message: 'บันทึกการตั้งค่าไม่สำเร็จ' };
+  }
 }

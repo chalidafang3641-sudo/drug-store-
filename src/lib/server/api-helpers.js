@@ -195,8 +195,15 @@ export function dateOnly(value) {
 
 export function toIso(value) {
   if (!value) return '';
-  if (typeof value === 'string') return value;
-  return value.toISOString();
+  if (value instanceof Date) return value.toISOString();
+  const text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(text)) {
+    return `${text.replace(' ', 'T')}Z`;
+  }
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?\+00$/.test(text)) {
+    return `${text.slice(0, -3).replace(' ', 'T')}Z`;
+  }
+  return text;
 }
 
 export function exportName(kind, from, to) {

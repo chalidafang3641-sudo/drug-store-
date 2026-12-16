@@ -24,6 +24,14 @@ function hasDrug(user) {
   return permissions.includes('*') || permissions.includes('drug');
 }
 
+function safeRedirect(value, fallback) {
+  const target = String(value || '').trim();
+  if (target.startsWith('/') && !target.startsWith('//') && !target.startsWith('/\\')) {
+    return target;
+  }
+  return fallback;
+}
+
 const TAB_PERMISSIONS = {
   menu: ['view'],
   account: ['view'],
@@ -376,7 +384,6 @@ export const actions = {
       color: String(form.get('color') || '#16A34A').trim()
     };
     if (!payload.id) delete payload.id;
-    const redirectTo = String(form.get('redirect_to') || '').trim();
     const saveMode = String(form.get('save_mode') || 'manual').trim();
 
     const result = await api('saveLocation', locals.token, { location: payload });
@@ -386,31 +393,31 @@ export const actions = {
     if (saveMode === 'autosave') {
       return { ok: true, message: result.message || 'บันทึกสถานที่แล้ว' };
     }
-    redirect(303, redirectTo || `/settings?tab=locations&message=${encodeURIComponent(result.message || 'บันทึกสถานที่แล้ว')}`);
+    redirect(303, safeRedirect(form.get('redirect_to'), `/settings?tab=locations&message=${encodeURIComponent(result.message || 'บันทึกสถานที่แล้ว')}`));
   },
 
   deleteLocation: async ({ request, locals }) => {
     requirePermission(locals, ['drug']);
 
     const form = await request.formData();
-    const redirectTo = String(form.get('redirect_to') || '').trim();
+    const redirectTo = form.get('redirect_to');
     const result = await api('deleteLocation', locals.token, { id: String(form.get('id') || '') });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ลบสถานที่ไม่สำเร็จ' });
     }
-    redirect(303, redirectTo || `/settings?tab=locations&message=${encodeURIComponent(result.message || 'ลบสถานที่แล้ว')}`);
+    redirect(303, safeRedirect(redirectTo, `/settings?tab=locations&message=${encodeURIComponent(result.message || 'ลบสถานที่แล้ว')}`));
   },
 
   setDefaultReceive: async ({ request, locals }) => {
     requirePermission(locals, ['drug']);
 
     const form = await request.formData();
-    const redirectTo = String(form.get('redirect_to') || '').trim();
+    const redirectTo = form.get('redirect_to');
     const result = await api('setDefaultReceive', locals.token, { id: String(form.get('id') || '') });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ตั้งจุดรับเข้าไม่สำเร็จ' });
     }
-    redirect(303, redirectTo || `/settings?tab=locations&message=${encodeURIComponent(result.message || 'ตั้งจุดรับเข้าแล้ว')}`);
+    redirect(303, safeRedirect(redirectTo, `/settings?tab=locations&message=${encodeURIComponent(result.message || 'ตั้งจุดรับเข้าแล้ว')}`));
   },
 
   reorderLocations: async ({ request, locals }) => {
@@ -421,13 +428,13 @@ export const actions = {
       .split(',')
       .map((value) => value.trim())
       .filter(Boolean);
-    const redirectTo = String(form.get('redirect_to') || '').trim();
+    const redirectTo = form.get('redirect_to');
 
     const result = await api('reorderLocations', locals.token, { ids });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'จัดลำดับสถานที่ไม่สำเร็จ' });
     }
-    redirect(303, redirectTo || `/settings?tab=locations&message=${encodeURIComponent(result.message || 'จัดลำดับสถานที่แล้ว')}`);
+    redirect(303, safeRedirect(redirectTo, `/settings?tab=locations&message=${encodeURIComponent(result.message || 'จัดลำดับสถานที่แล้ว')}`));
   },
 
   saveDrug: async ({ request, locals }) => {
@@ -446,25 +453,25 @@ export const actions = {
       clear_image: form.get('clear_image') === 'on'
     };
     if (!payload.id) delete payload.id;
-    const redirectTo = String(form.get('redirect_to') || '').trim();
+    const redirectTo = form.get('redirect_to');
 
     const result = await api('saveDrug', locals.token, { drug: payload });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'บันทึกรายการยาไม่สำเร็จ' });
     }
-    redirect(303, redirectTo || `/settings?tab=drugs&message=${encodeURIComponent(result.message || 'บันทึกรายการยาแล้ว')}`);
+    redirect(303, safeRedirect(redirectTo, `/settings?tab=drugs&message=${encodeURIComponent(result.message || 'บันทึกรายการยาแล้ว')}`));
   },
 
   deleteDrug: async ({ request, locals }) => {
     requirePermission(locals, ['drug']);
 
     const form = await request.formData();
-    const redirectTo = String(form.get('redirect_to') || '').trim();
+    const redirectTo = form.get('redirect_to');
     const result = await api('deleteDrug', locals.token, { id: String(form.get('id') || '') });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ลบรายการยาไม่สำเร็จ' });
     }
-    redirect(303, redirectTo || `/settings?tab=drugs&message=${encodeURIComponent(result.message || 'ลบรายการยาแล้ว')}`);
+    redirect(303, safeRedirect(redirectTo, `/settings?tab=drugs&message=${encodeURIComponent(result.message || 'ลบรายการยาแล้ว')}`));
   },
 
   uploadDrugImage: async ({ request, locals }) => {

@@ -79,7 +79,7 @@ export async function GET({ locals, url }) {
     'SELECT hospital_name, expiry_critical_days, expiry_high_days, expiry_medium_days FROM app_config WHERE id = TRUE'
   );
   const hospitalName = config.hospital_name || 'The Watcher';
-  const printedAt = new Date().toLocaleString('th-TH');
+  const printedAt = new Date().toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' });
 
   if (kind === 'stock') {
     const print = url.searchParams.get('print') === 'all';

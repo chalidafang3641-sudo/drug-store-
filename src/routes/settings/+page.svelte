@@ -146,7 +146,9 @@
   }
 
   function today() {
-    return new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const offsetMs = now.getTimezoneOffset() * 60000;
+    return new Date(now.getTime() - offsetMs).toISOString().slice(0, 10);
   }
 
   function exportHref(result) {
@@ -1327,13 +1329,14 @@
                 <input name="telegram_chat_id" value={data.notification.telegram_chat_id || ''} autocomplete="off" placeholder="-1001234567890" />
               </label>
               <label>
-                <span>Telegram Bot Token</span>
+                <span>Telegram Bot Token{#if data.notification.has_telegram_token} <small class="hint">(ตั้งค่าไว้แล้ว)</small>{/if}</span>
                 <input
                   name="telegram_bot_token"
-                  value={data.notification.telegram_bot_token || ''}
-                  autocomplete="off"
+                  type="password"
+                  value=""
+                  autocomplete="new-password"
                   spellcheck="false"
-                  placeholder="วาง bot token"
+                  placeholder={data.notification.has_telegram_token ? 'ตั้งค่าไว้แล้ว (เว้นว่างหากไม่เปลี่ยน)' : 'วาง bot token'}
                 />
               </label>
               <div class="hint">สร้างบอทด้วย @BotFather แล้วเอา token กับ chat id มาวาง</div>
@@ -1347,13 +1350,14 @@
               <h3>LINE</h3>
               <label class="check-line"><input name="line_enabled" type="checkbox" checked={data.notification.line_enabled} /><span>เปิดส่ง LINE</span></label>
               <label>
-                <span>LINE Channel Access Token</span>
+                <span>LINE Channel Access Token{#if data.notification.has_line_token} <small class="hint">(ตั้งค่าไว้แล้ว)</small>{/if}</span>
                 <input
                   name="line_token"
-                  value={data.notification.line_token || ''}
-                  autocomplete="off"
+                  type="password"
+                  value=""
+                  autocomplete="new-password"
                   spellcheck="false"
-                  placeholder="วาง channel access token"
+                  placeholder={data.notification.has_line_token ? 'ตั้งค่าไว้แล้ว (เว้นว่างหากไม่เปลี่ยน)' : 'วาง channel access token'}
                 />
               </label>
               <div class="hint">ใช้ broadcast ของ Messaging API; LINE Notify ถูกยกเลิกแล้ว</div>

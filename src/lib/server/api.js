@@ -94,25 +94,34 @@ async function apiGetLocations() {
   return { status: 'success', data: rows.map(mapLocation) };
 }
 
+function isUniqueConstraintError(err) {
+  return err?.code === '23505' || /UNIQUE constraint failed/i.test(String(err?.message || ''));
+}
+
 async function apiSaveLocation(loc = {}) {
   const name = String(loc.name || '').trim();
   if (!name) return { status: 'error', message: 'กรุณากรอกชื่อสถานที่' };
-  if (loc.id) {
-    const { rows } = await pool.query(
-      `UPDATE locations SET name = $2, icon = COALESCE($3, icon), color = COALESCE($4, color)
-       WHERE code_id = $1 AND active RETURNING *`,
-      [loc.id, name, loc.icon ?? null, loc.color ?? null]
+  try {
+    if (loc.id) {
+      const { rows } = await pool.query(
+        `UPDATE locations SET name = $2, icon = COALESCE($3, icon), color = COALESCE($4, color)
+         WHERE code_id = $1 AND active RETURNING *`,
+        [loc.id, name, loc.icon ?? null, loc.color ?? null]
+      );
+      if (!rows[0]) return { status: 'error', message: 'ไม่พบสถานที่' };
+      return { status: 'success', message: 'บันทึกแล้ว', location: mapLocation(rows[0]) };
+    }
+    const { rows } = await pool.query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order FROM locations');
+    const inserted = await pool.query(
+      `INSERT INTO locations (name, icon, color, sort_order)
+       VALUES ($1, $2, $3, $4) RETURNING *`,
+      [name, loc.icon || 'box', loc.color || '#16A34A', rows[0].next_order]
     );
-    if (!rows[0]) return { status: 'error', message: 'ไม่พบสถานที่' };
-    return { status: 'success', message: 'บันทึกแล้ว', location: mapLocation(rows[0]) };
+    return { status: 'success', message: 'เพิ่มสถานที่แล้ว', location: mapLocation(inserted.rows[0]) };
+  } catch (err) {
+    await logError('saveLocation', err);
+    return { status: 'error', message: 'บันทึกสถานที่ไม่สำเร็จ' };
   }
-  const { rows } = await pool.query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order FROM locations');
-  const inserted = await pool.query(
-    `INSERT INTO locations (name, icon, color, sort_order)
-     VALUES ($1, $2, $3, $4) RETURNING *`,
-    [name, loc.icon || 'box', loc.color || '#16A34A', rows[0].next_order]
-  );
-  return { status: 'success', message: 'เพิ่มสถานที่แล้ว', location: mapLocation(inserted.rows[0]) };
 }
 
 async function apiDeleteLocation(id) {
@@ -127,8 +136,13 @@ async function apiDeleteLocation(id) {
 async function apiReorderLocations(ids = []) {
   if (!Array.isArray(ids) || !ids.length) return { status: 'error', message: 'ไม่มีข้อมูลลำดับ' };
   if (isD1()) {
-    await pool.query('UPDATE locations SET sort_order=(SELECT key+1 FROM json_each($1) WHERE value=locations.code_id ORDER BY key DESC LIMIT 1) WHERE code_id IN (SELECT value FROM json_each($1))',[ids]);
-    return {status:'success',message:'จัดลำดับแล้ว'};
+    try {
+      await pool.query('UPDATE locations SET sort_order=(SELECT key+1 FROM json_each($1) WHERE value=locations.code_id ORDER BY key DESC LIMIT 1) WHERE code_id IN (SELECT value FROM json_each($1))', [ids]);
+      return { status: 'success', message: 'จัดลำดับแล้ว' };
+    } catch (err) {
+      await logError('reorderLocations', err);
+      return { status: 'error', message: 'จัดลำดับสถานที่ไม่สำเร็จ' };
+    }
   }
   const client = await pool.connect();
   try {
@@ -148,8 +162,16 @@ async function apiReorderLocations(ids = []) {
 
 async function apiSetDefaultReceive(id) {
   if (isD1()) {
-    await pool.query('INSERT INTO default_location_command(code) VALUES ($1)',[id]);
-    return {status:'success',message:'ตั้งจุดเริ่มต้นรับเข้าแล้ว'};
+    try {
+      await pool.query('INSERT INTO default_location_command(code) VALUES ($1)', [id]);
+      return { status: 'success', message: 'ตั้งจุดเริ่มต้นรับเข้าแล้ว' };
+    } catch (err) {
+      if (/invalid location/i.test(String(err?.message || '')) || /D1 query failed \(400\)/.test(String(err?.message || ''))) {
+        return { status: 'error', message: 'ไม่พบสถานที่' };
+      }
+      await logError('setDefaultReceive', err);
+      return { status: 'error', message: 'ตั้งจุดรับเข้าไม่สำเร็จ' };
+    }
   }
   const client = await pool.connect();
   try {
@@ -205,6 +227,10 @@ async function apiUploadImage(base64, filename) {
 async function apiSaveDrug(d = {}) {
   const name = String(d.name || '').trim();
   if (!name) return { status: 'error', message: 'กรุณากรอกชื่อยา' };
+  const minQty = d.min_qty === undefined || d.min_qty === null || d.min_qty === '' ? 0 : Number(d.min_qty);
+  if (!Number.isSafeInteger(minQty) || minQty < 0) {
+    return { status: 'error', message: 'จำนวนขั้นต่ำต้องเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป' };
+  }
   const code = String(d.code || '').trim();
   if (code) {
     const duplicate = await pool.query(
@@ -214,25 +240,31 @@ async function apiSaveDrug(d = {}) {
     if (duplicate.rows[0]) return { status: 'error', message: `บาร์โค้ดนี้มีอยู่แล้ว: ${duplicate.rows[0].name}` };
   }
   const defaultLocation = await resolveCodeId('locations', d.default_location_id);
-  if (d.id) {
-    const current = await pool.query('SELECT * FROM drugs WHERE code_id = $1 AND active', [d.id]);
-    if (!current.rows[0]) return { status: 'error', message: 'ไม่พบรายการยา' };
-    const imageFileId = d.clear_image ? '' : (d.image_file_id || current.rows[0].image_file_id || '');
+  try {
+    if (d.id) {
+      const current = await pool.query('SELECT * FROM drugs WHERE code_id = $1 AND active', [d.id]);
+      if (!current.rows[0]) return { status: 'error', message: 'ไม่พบรายการยา' };
+      const imageFileId = d.clear_image ? '' : (d.image_file_id || current.rows[0].image_file_id || '');
+      const { rows } = await pool.query(
+        `UPDATE drugs
+         SET name = $2, code = $3, unit = $4, require_lot = $5, default_location_id = $6,
+             image_file_id = $7, min_qty = $8
+         WHERE code_id = $1 RETURNING *`,
+        [d.id, name, code, String(d.unit || '').trim(), !!d.require_lot, defaultLocation, imageFileId, minQty]
+      );
+      return { status: 'success', message: 'บันทึกแล้ว', drug: mapDrug(rows[0]) };
+    }
     const { rows } = await pool.query(
-      `UPDATE drugs
-       SET name = $2, code = $3, unit = $4, require_lot = $5, default_location_id = $6,
-           image_file_id = $7, min_qty = $8
-       WHERE code_id = $1 RETURNING *`,
-      [d.id, name, code, String(d.unit || '').trim(), !!d.require_lot, defaultLocation, imageFileId, Number(d.min_qty) || 0]
+      `INSERT INTO drugs (name, code, unit, require_lot, default_location_id, image_file_id, min_qty)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [name, code, String(d.unit || '').trim(), !!d.require_lot, defaultLocation, d.image_file_id || '', minQty]
     );
-    return { status: 'success', message: 'บันทึกแล้ว', drug: mapDrug(rows[0]) };
+    return { status: 'success', message: 'เพิ่มยาแล้ว', drug: mapDrug(rows[0]) };
+  } catch (err) {
+    if (isUniqueConstraintError(err)) return { status: 'error', message: 'บาร์โค้ดนี้มีอยู่แล้ว' };
+    await logError('saveDrug', err);
+    return { status: 'error', message: 'บันทึกรายการยาไม่สำเร็จ' };
   }
-  const { rows } = await pool.query(
-    `INSERT INTO drugs (name, code, unit, require_lot, default_location_id, image_file_id, min_qty)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-    [name, code, String(d.unit || '').trim(), !!d.require_lot, defaultLocation, d.image_file_id || '', Number(d.min_qty) || 0]
-  );
-  return { status: 'success', message: 'เพิ่มยาแล้ว', drug: mapDrug(rows[0]) };
 }
 
 async function apiDeleteDrug(id) {
@@ -618,7 +650,7 @@ async function apiGetHistory(p) {
 
 async function apiGetNotifyConfig() {
   const c = await readConfig();
-  return { status: 'success', notification: configOut(c, true).notification, schedule: await notificationScheduleStatus(c) };
+  return { status: 'success', notification: configOut(c, false).notification, schedule: await notificationScheduleStatus(c) };
 }
 
 async function apiSaveNotifyConfig(patch = {}) {
@@ -838,16 +870,36 @@ async function apiExportData(p) {
   const types = kind === 'receive' ? ['receive'] : ['receive', 'exchange', 'dispose', 'adjust'];
   const params = [types];
   let where = 't.type = ANY($1)';
-  if (from) { params.push(from); where += ` AND t.created_at >= $${params.length}::date`; }
-  if (to) { params.push(to); where += ` AND t.created_at < ($${params.length}::date + INTERVAL '1 day')`; }
+  const d1Mode = isD1();
+  const d1Timestamp = "julianday(CASE WHEN t.created_at LIKE '%+00' THEN t.created_at || ':00' ELSE t.created_at END)";
+  if (from) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return { status: 'error', message: 'รูปแบบวันที่เริ่มต้นไม่ถูกต้อง' };
+    if (d1Mode) {
+      params.push(new Date(`${from}T00:00:00+07:00`).toISOString());
+      where += ` AND ${d1Timestamp} >= julianday($${params.length})`;
+    } else {
+      params.push(from);
+      where += ` AND t.created_at >= $${params.length}::date`;
+    }
+  }
+  if (to) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) return { status: 'error', message: 'รูปแบบวันที่สิ้นสุดไม่ถูกต้อง' };
+    if (d1Mode) {
+      params.push(new Date(Date.parse(`${to}T00:00:00+07:00`) + 86400000).toISOString());
+      where += ` AND ${d1Timestamp} < julianday($${params.length})`;
+    } else {
+      params.push(to);
+      where += ` AND t.created_at < ($${params.length}::date + INTERVAL '1 day')`;
+    }
+  }
   const { rows } = await pool.query(transactionSelectSql(where, 100000, 'ASC'), params);
   const columns = kind === 'receive'
     ? ['วันที่', 'เวลา', 'ยา', 'สถานที่', 'Lot No.', 'วันหมดอายุ', 'จำนวน', 'โดย']
     : ['วันที่', 'เวลา', 'ประเภท', 'ยา', 'จาก', 'ไป', 'Lot No.', 'วันหมดอายุ', 'จำนวน', 'เหตุผล', 'โดย'];
   const dataRows = rows.map(mapTransaction).map((t) => {
     const d = new Date(t.created_at);
-    const date = d.toLocaleDateString('th-TH');
-    const time = d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+    const date = d.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' });
+    const time = d.toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' });
     if (kind === 'receive') return [date, time, t.drug_name, t.to_location_name || '', t.lot_no || '', t.expiry_date || '', Number(t.qty || 0), t.by || ''];
     const label = t.type === 'receive' ? 'รับเข้า' : (t.type === 'exchange' ? 'ย้าย/แลก' : (t.type === 'dispose' ? 'ตัดจ่าย/ทิ้ง' : 'ปรับยอด'));
     return [date, time, label, t.drug_name, t.from_location_name || '', t.to_location_name || '', t.lot_no || '', t.expiry_date || '', Number(t.qty || 0), t.reason || '', t.by || ''];
@@ -866,19 +918,27 @@ async function apiSaveUser(u = {}) {
   const role = ROLES[u.role] ? u.role : 'staff';
   const name = String(u.name || '').trim() || ROLES[role].name;
   if (u.id) {
-    const duplicate = await pool.query('SELECT id FROM app_users WHERE username = $1 AND code_id <> $2', [username, u.id]);
+    const duplicate = await pool.query('SELECT id FROM app_users WHERE lower(username) = lower($1) AND code_id <> $2', [username, u.id]);
     if (duplicate.rows[0]) return { status: 'error', message: 'ชื่อผู้ใช้นี้มีอยู่แล้ว' };
     const passwordSql = u.password && String(u.password).length >= 4 ? ', password_hash = $7' : '';
     const params = [u.id, username, name, role, ROLES[role].permissions, u.active !== undefined ? !!u.active : true];
     if (passwordSql) params.push(await bcrypt.hash(String(u.password), 10));
-    const { rowCount } = await pool.query(
-      `UPDATE app_users SET username = $2, name = $3, role = $4, permissions = $5, active = $6 ${passwordSql} WHERE code_id = $1`,
-      params
-    );
-    if (!rowCount) return { status: 'error', message: 'ไม่พบผู้ใช้' };
-    return { status: 'success', message: 'บันทึกผู้ใช้แล้ว' };
+    try {
+      const { rowCount } = await pool.query(
+        `UPDATE app_users SET username = $2, name = $3, role = $4, permissions = $5, active = $6 ${passwordSql} WHERE code_id = $1`,
+        params
+      );
+      if (!rowCount) return { status: 'error', message: 'ไม่พบผู้ใช้' };
+      return { status: 'success', message: 'บันทึกผู้ใช้แล้ว' };
+    } catch (err) {
+      if (isUniqueConstraintError(err)) return { status: 'error', message: 'ชื่อผู้ใช้นี้มีอยู่แล้ว' };
+      await logError('saveUser', err);
+      return { status: 'error', message: 'บันทึกผู้ใช้ไม่สำเร็จ' };
+    }
   }
   if (!u.password || String(u.password).length < 4) return { status: 'error', message: 'ตั้งรหัสผ่านอย่างน้อย 4 ตัวอักษร' };
+  const existing = await pool.query('SELECT id FROM app_users WHERE lower(username) = lower($1)', [username]);
+  if (existing.rows[0]) return { status: 'error', message: 'ชื่อผู้ใช้นี้มีอยู่แล้ว' };
   try {
     await pool.query(
       `INSERT INTO app_users (username, password_hash, role, name, permissions)
@@ -887,8 +947,9 @@ async function apiSaveUser(u = {}) {
     );
     return { status: 'success', message: 'เพิ่มผู้ใช้แล้ว' };
   } catch (err) {
-    if (err.code === '23505') return { status: 'error', message: 'ชื่อผู้ใช้นี้มีอยู่แล้ว' };
-    throw err;
+    if (isUniqueConstraintError(err)) return { status: 'error', message: 'ชื่อผู้ใช้นี้มีอยู่แล้ว' };
+    await logError('saveUser', err);
+    return { status: 'error', message: 'เพิ่มผู้ใช้ไม่สำเร็จ' };
   }
 }
 

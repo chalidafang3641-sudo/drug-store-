@@ -1,4 +1,5 @@
 import { handleApiPayload } from '$lib/server/api.js';
+import { logError } from '$lib/server/api-helpers.js';
 import { bindPlatform } from '$lib/server/platform.js';
 
 export async function handle({ event, resolve }) {
@@ -19,4 +20,15 @@ export async function handle({ event, resolve }) {
   }
 
   return resolve(event);
+}
+
+export async function handleError({ error, event, status, message }) {
+  if (status >= 500) {
+    bindPlatform(event.platform);
+    await logError(`sveltekit:${event.url.pathname}`, error);
+    console.error('Unhandled SvelteKit error:', event.url.pathname, error instanceof Error ? error.name : 'unknown');
+  }
+  return {
+    message: status >= 500 ? 'เกิดข้อผิดพลาดในระบบ กรุณาลองใหม่อีกครั้ง' : (message || 'ไม่พบหน้าที่ต้องการ')
+  };
 }
