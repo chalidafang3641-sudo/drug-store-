@@ -24,52 +24,78 @@ import { apiBranding, apiGetConfig, apiSaveConfig, configOut, readConfig } from 
 import { pool } from './postgres.js';
 import { notificationScheduleStatus } from './notification-schedule-sync.js';
 
-export async function handleApiPayload(payload = {}) {
-  return route(payload.action, payload);
+export const DASHBOARD_CONFIG_SQL = `SELECT expiry_critical_days, expiry_high_days, expiry_medium_days,
+              (SELECT revision FROM dashboard_revision WHERE id = 1) AS revision,
+              date('now','+7 hours') AS today
+       FROM app_config WHERE id = TRUE`;
+
+const LOW_STOCK_SQL = `SELECT d.id AS drug_id, d.code_id AS drug_code_id, d.name, d.unit, d.min_qty,
+            COALESCE(SUM(i.qty), 0)::int AS total,
+            d.image_file_id
+     FROM drugs d
+     LEFT JOIN items i ON i.drug_id = d.id AND i.status = 'active' AND i.qty > 0
+     WHERE d.active AND d.min_qty > 0
+     GROUP BY d.id
+     HAVING COALESCE(SUM(i.qty), 0) < d.min_qty
+     ORDER BY (COALESCE(SUM(i.qty), 0) - d.min_qty)`;
+
+function mapLowStockRows(rows) {
+  return rows.map((d) => ({
+    drug_id: d.drug_code_id,
+    name: d.name,
+    unit: d.unit || '',
+    min_qty: Number(d.min_qty),
+    total: Number(d.total),
+    image_url: d.image_file_id ? fileUrl(d.image_file_id) : ''
+  }));
 }
 
-async function route(action, p) {
+export async function handleApiPayload(payload = {}, context = {}) {
+  return route(payload.action, payload, context);
+}
+
+async function route(action, p, ctx = {}) {
   switch (action) {
     case 'ping': return { status: 'success', message: 'pong', time: now() };
     case 'branding': return apiBranding();
     case 'login': return apiLogin(p.username, p.password);
     case 'logout': return apiLogout(p.token);
-    case 'me': return guard(p, ['view'], (user) => ({ status: 'success', user: publicUser(user) }));
-    case 'getConfig': return guard(p, ['*'], apiGetConfig);
-    case 'saveConfig': return guard(p, ['*'], () => apiSaveConfig(p.config));
-    case 'uploadLogo': return guard(p, ['*'], () => apiUploadLogo(p.base64, p.filename));
-    case 'removeLogo': return guard(p, ['*'], apiRemoveLogo);
-    case 'getLocations': return guard(p, ['view'], apiGetLocations);
-    case 'saveLocation': return guard(p, ['drug'], () => apiSaveLocation(p.location));
-    case 'deleteLocation': return guard(p, ['drug'], () => apiDeleteLocation(p.id));
-    case 'reorderLocations': return guard(p, ['drug'], () => apiReorderLocations(p.ids));
-    case 'setDefaultReceive': return guard(p, ['drug'], () => apiSetDefaultReceive(p.id));
-    case 'getDrugs': return guard(p, ['view'], () => apiGetDrugs(p));
-    case 'saveDrug': return guard(p, ['drug'], () => apiSaveDrug(p.drug));
-    case 'deleteDrug': return guard(p, ['drug'], () => apiDeleteDrug(p.id));
-    case 'setRequireLot': return guard(p, ['drug'], () => apiSetRequireLot(p.id, p.value));
-    case 'uploadImage': return guard(p, ['drug'], () => apiUploadImage(p.base64, p.filename));
-    case 'receiveItem': return guard(p, ['receive'], (user) => apiReceiveItem(p, user));
-    case 'recentReceives': return guard(p, ['view'], () => apiRecentTransactions('receive', p.limit || 20));
-    case 'findDrugByCode': return guard(p, ['view'], () => apiFindDrugByCode(p.code));
-    case 'getDashboard': return guard(p, ['view'], () => apiGetDashboard(p));
-    case 'searchItems': return guard(p, ['view'], () => apiSearchItems(p.q));
-    case 'getLocationStock': return guard(p, ['view'], apiGetLocationStock);
-    case 'getLocationItems': return guard(p, ['view'], () => apiGetLocationItems(p.location_id));
-    case 'exchangeItem': return guard(p, ['exchange'], (user) => apiExchangeItem(p, user));
-    case 'recentExchanges': return guard(p, ['view'], () => apiRecentTransactions('exchange', p.limit || 20));
-    case 'getNotifyConfig': return guard(p, ['*'], apiGetNotifyConfig);
-    case 'saveNotifyConfig': return guard(p, ['*'], () => apiSaveNotifyConfig(p.notification));
-    case 'testNotification': return guard(p, ['*'], () => apiTestNotification(p.channel));
-    case 'changePassword': return guard(p, ['view'], (user) => apiChangePassword(p, user));
-    case 'exportData': return guard(p, ['view'], () => apiExportData(p));
-    case 'disposeItem': return guard(p, ['receive'], (user) => apiDisposeItem(p, user));
-    case 'getHistory': return guard(p, ['view'], () => apiGetHistory(p));
-    case 'getUsers': return guard(p, ['*'], apiGetUsers);
-    case 'saveUser': return guard(p, ['*'], () => apiSaveUser(p.user));
-    case 'deleteUser': return guard(p, ['*'], (user) => apiDeleteUser(p.id, user));
-    case 'getLowStock': return guard(p, ['view'], () => apiGetLowStock());
-    case 'adjustItem': return guard(p, ['stock'], (user) => apiAdjustItem(p, user));
+    case 'me': return guard(p, ['view'], (user) => ({ status: 'success', user: publicUser(user) }), ctx);
+    case 'getConfig': return guard(p, ['*'], apiGetConfig, ctx);
+    case 'saveConfig': return guard(p, ['*'], () => apiSaveConfig(p.config), ctx);
+    case 'uploadLogo': return guard(p, ['*'], () => apiUploadLogo(p.base64, p.filename), ctx);
+    case 'removeLogo': return guard(p, ['*'], apiRemoveLogo, ctx);
+    case 'getLocations': return guard(p, ['view'], apiGetLocations, ctx);
+    case 'saveLocation': return guard(p, ['drug'], () => apiSaveLocation(p.location), ctx);
+    case 'deleteLocation': return guard(p, ['drug'], () => apiDeleteLocation(p.id), ctx);
+    case 'reorderLocations': return guard(p, ['drug'], () => apiReorderLocations(p.ids), ctx);
+    case 'setDefaultReceive': return guard(p, ['drug'], () => apiSetDefaultReceive(p.id), ctx);
+    case 'getDrugs': return guard(p, ['view'], () => apiGetDrugs(p), ctx);
+    case 'saveDrug': return guard(p, ['drug'], () => apiSaveDrug(p.drug), ctx);
+    case 'deleteDrug': return guard(p, ['drug'], () => apiDeleteDrug(p.id), ctx);
+    case 'setRequireLot': return guard(p, ['drug'], () => apiSetRequireLot(p.id, p.value), ctx);
+    case 'uploadImage': return guard(p, ['drug'], () => apiUploadImage(p.base64, p.filename), ctx);
+    case 'receiveItem': return guard(p, ['receive'], (user) => apiReceiveItem(p, user), ctx);
+    case 'recentReceives': return guard(p, ['view'], () => apiRecentTransactions('receive', p.limit || 20), ctx);
+    case 'findDrugByCode': return guard(p, ['view'], () => apiFindDrugByCode(p.code), ctx);
+    case 'getDashboard': return guard(p, ['view'], () => apiGetDashboard(p), ctx);
+    case 'searchItems': return guard(p, ['view'], () => apiSearchItems(p.q), ctx);
+    case 'getLocationStock': return guard(p, ['view'], apiGetLocationStock, ctx);
+    case 'getLocationItems': return guard(p, ['view'], () => apiGetLocationItems(p.location_id), ctx);
+    case 'exchangeItem': return guard(p, ['exchange'], (user) => apiExchangeItem(p, user), ctx);
+    case 'recentExchanges': return guard(p, ['view'], () => apiRecentTransactions('exchange', p.limit || 20), ctx);
+    case 'getNotifyConfig': return guard(p, ['*'], apiGetNotifyConfig, ctx);
+    case 'saveNotifyConfig': return guard(p, ['*'], () => apiSaveNotifyConfig(p.notification), ctx);
+    case 'testNotification': return guard(p, ['*'], () => apiTestNotification(p.channel), ctx);
+    case 'changePassword': return guard(p, ['view'], (user) => apiChangePassword(p, user), ctx);
+    case 'exportData': return guard(p, ['view'], () => apiExportData(p), ctx);
+    case 'disposeItem': return guard(p, ['receive'], (user) => apiDisposeItem(p, user), ctx);
+    case 'getHistory': return guard(p, ['view'], () => apiGetHistory(p), ctx);
+    case 'getUsers': return guard(p, ['*'], apiGetUsers, ctx);
+    case 'saveUser': return guard(p, ['*'], () => apiSaveUser(p.user), ctx);
+    case 'deleteUser': return guard(p, ['*'], (user) => apiDeleteUser(p.id, user), ctx);
+    case 'getLowStock': return guard(p, ['view'], () => apiGetLowStock(), ctx);
+    case 'adjustItem': return guard(p, ['stock'], (user) => apiAdjustItem(p, user), ctx);
     default: return { status: 'error', message: `ไม่รู้จักคำสั่ง: ${action || ''}` };
   }
 }
@@ -286,16 +312,19 @@ async function apiReceiveItem(p, user) {
     return { status: 'error', message: 'รูปแบบวันหมดอายุไม่ถูกต้อง' };
   }
   try {
-    const { rows: [meta] } = await pool.query(
-      'SELECT (SELECT require_lot FROM drugs WHERE code_id = $1 AND active) AS require_lot, EXISTS(SELECT 1 FROM locations WHERE code_id = $2 AND active) AS has_loc',
-      [params[0], params[1]]
-    );
+    const where = "d.code_id=$1 AND l.code_id=$2 AND i.lot_no=$3 AND i.expiry_date=$4 AND i.status='active'";
+    const key = [params[0], params[1], params[3], params[4]];
+    const [metaResult, before] = await pool.batch([
+      [
+        'SELECT (SELECT require_lot FROM drugs WHERE code_id = $1 AND active) AS require_lot, EXISTS(SELECT 1 FROM locations WHERE code_id = $2 AND active) AS has_loc',
+        [params[0], params[1]]
+      ],
+      [itemSelectSql(where), key]
+    ]);
+    const meta = metaResult.rows[0];
     if (meta?.require_lot == null) return { status: 'error', message: 'ไม่พบรายการยา' };
     if (!meta.has_loc) return { status: 'error', message: 'ไม่พบสถานที่เก็บ' };
     if (meta.require_lot && !params[3]) return { status: 'error', message: 'ยานี้ต้องระบุ Lot No.' };
-    const where = "d.code_id=$1 AND l.code_id=$2 AND i.lot_no=$3 AND i.expiry_date=$4 AND i.status='active'";
-    const key = [params[0], params[1], params[3], params[4]];
-    const before = await pool.query(itemSelectSql(where), key);
     await pool.query(
       "INSERT INTO stock_commands(command_id,kind,drug_code,location_code,qty,lot,expiry,actor,note) VALUES(lower(hex(randomblob(16))),'receive',$1,$2,$3,$4,$5,$6,$7)",
       params
@@ -313,31 +342,26 @@ async function apiReceiveItem(p, user) {
   }
 }
 
-export async function apiGetDashboard(options = {}, previousVersion = null) {
+export async function apiGetDashboard(options = {}, previousVersion = null, preloadedConfig = null) {
   const client = await pool.connect();
   try {
-    const { rows: [c] } = await client.query(
-      `SELECT expiry_critical_days, expiry_high_days, expiry_medium_days,
-              (SELECT revision FROM dashboard_revision WHERE id = 1) AS revision,
-              date('now','+7 hours') AS today
-       FROM app_config WHERE id = TRUE`
-    );
+    const c = preloadedConfig ?? (await client.query(DASHBOARD_CONFIG_SQL)).rows[0];
     const version = [c.revision, c.today, c.expiry_critical_days, c.expiry_high_days, c.expiry_medium_days, options.filter || 'all'].join(':');
     const baseWhere = "i.status = 'active' AND i.qty > 0";
     const { where, params } = expirySelection(options.filter, c);
     const size = [10, 25, 50, 100].includes(Number(options.size)) ? Number(options.size) : 50;
     const requested = Number(options.page);
     const requestedPage = Number.isSafeInteger(requested) && requested > 0 && requested <= Math.floor(Number.MAX_SAFE_INTEGER / size) ? requested : 1;
-    const list = async page => {
+    const listSql = (page) => {
       const paging = options.page === undefined ? '' : ` LIMIT ${size} OFFSET ${(page - 1) * size}`;
-      const result = await client.query(`${itemSelectSql(where)} ORDER BY i.expiry_date, d.name, i.id${paging}`, params);
-      return result.rows.map(mapItem);
+      return `${itemSelectSql(where)} ORDER BY i.expiry_date, d.name, i.id${paging}`;
     };
     if (version && version === previousVersion) {
-      const near = await list(requestedPage);
+      const near = (await client.query(listSql(requestedPage), params)).rows.map(mapItem);
       if (near.length || requestedPage === 1) return { status: 'success', version, near, page: requestedPage, size };
     }
-    const summaryResult = await client.query(
+
+    const summaryQuery = [
       `SELECT
          COUNT(*)::int AS total_items,
          COALESCE(SUM(i.qty), 0)::int AS total_qty,
@@ -349,8 +373,8 @@ export async function apiGetDashboard(options = {}, previousVersion = null) {
        FROM items i
        WHERE ${baseWhere}`,
       [c.expiry_critical_days, c.expiry_high_days, c.expiry_medium_days]
-    );
-    const byLocationResult = await client.query(
+    ];
+    const byLocationQuery = [
       `SELECT l.code_id AS location_id,
               l.name AS location_name,
               COUNT(*)::int AS count,
@@ -361,12 +385,23 @@ export async function apiGetDashboard(options = {}, previousVersion = null) {
        GROUP BY l.code_id, l.name
        ORDER BY COUNT(*) DESC`,
       params
-    );
+    ];
+    const lowStockQuery = [LOW_STOCK_SQL, []];
+
+    const includePageInBatch = requestedPage === 1 || options.page === undefined;
+    const batchQueries = includePageInBatch
+      ? [summaryQuery, byLocationQuery, lowStockQuery, [listSql(1), params]]
+      : [summaryQuery, byLocationQuery, lowStockQuery];
+    const batchResults = await client.batch(batchQueries);
+    const [summaryResult, byLocationResult, lowStockResult] = batchResults;
+
     const total = byLocationResult.rows.reduce((sum, row) => sum + Number(row.count), 0);
     const pages = Math.max(1, Math.ceil(total / size));
     const page = Math.min(pages, requestedPage);
-    const near = await list(page);
-    const lowStock = await apiGetLowStock(client);
+    const nearRows = includePageInBatch
+      ? batchResults[3].rows
+      : (await client.query(listSql(page), params)).rows;
+    const near = nearRows.map(mapItem);
     const summary = {
       within35: Number(summaryResult.rows[0]?.within35 || 0),
       within60: Number(summaryResult.rows[0]?.within60 || 0),
@@ -388,7 +423,7 @@ export async function apiGetDashboard(options = {}, previousVersion = null) {
         qty: Number(row.qty || 0)
       })),
       thresholds: { critical: c.expiry_critical_days, high: c.expiry_high_days, medium: c.expiry_medium_days },
-      low_stock: lowStock.data
+      low_stock: mapLowStockRows(lowStockResult.rows)
     };
   } finally {
     client.release();
@@ -408,17 +443,19 @@ async function apiSearchItems(query) {
 }
 
 async function apiGetLocationStock() {
-  const locs = await pool.query(
-    `SELECT l.id, l.code_id, l.name, l.icon, l.color,
-            COUNT(i.id)::int AS count,
-            COALESCE(SUM(i.qty), 0)::int AS qty
-     FROM locations l
-     LEFT JOIN items i ON i.location_id = l.id AND i.status = 'active' AND i.qty > 0
-     WHERE l.active
-     GROUP BY l.id
-     ORDER BY l.sort_order, l.created_at`
-  );
-  const all = await pool.query("SELECT COUNT(*)::int AS count, COALESCE(SUM(qty), 0)::int AS qty FROM items WHERE status = 'active' AND qty > 0");
+  const [locs, all] = await pool.batch([
+    [
+      `SELECT l.id, l.code_id, l.name, l.icon, l.color,
+              COUNT(i.id)::int AS count,
+              COALESCE(SUM(i.qty), 0)::int AS qty
+       FROM locations l
+       LEFT JOIN items i ON i.location_id = l.id AND i.status = 'active' AND i.qty > 0
+       WHERE l.active
+       GROUP BY l.id
+       ORDER BY l.sort_order, l.created_at`
+    ],
+    ["SELECT COUNT(*)::int AS count, COALESCE(SUM(qty), 0)::int AS qty FROM items WHERE status = 'active' AND qty > 0"]
+  ]);
   return { status: 'success', all: all.rows[0], locations: locs.rows.map((x) => ({ ...x, id: x.code_id })) };
 }
 
@@ -830,26 +867,9 @@ async function apiDeleteUser(id, actor) {
 }
 
 async function apiGetLowStock(client = pool) {
-  const { rows } = await client.query(
-    `SELECT d.id AS drug_id, d.code_id AS drug_code_id, d.name, d.unit, d.min_qty,
-            COALESCE(SUM(i.qty), 0)::int AS total,
-            d.image_file_id
-     FROM drugs d
-     LEFT JOIN items i ON i.drug_id = d.id AND i.status = 'active' AND i.qty > 0
-     WHERE d.active AND d.min_qty > 0
-     GROUP BY d.id
-     HAVING COALESCE(SUM(i.qty), 0) < d.min_qty
-     ORDER BY (COALESCE(SUM(i.qty), 0) - d.min_qty)`
-  );
+  const { rows } = await client.query(LOW_STOCK_SQL);
   return {
     status: 'success',
-    data: rows.map((d) => ({
-      drug_id: d.drug_code_id,
-      name: d.name,
-      unit: d.unit || '',
-      min_qty: Number(d.min_qty),
-      total: Number(d.total),
-      image_url: d.image_file_id ? fileUrl(d.image_file_id) : ''
-    }))
+    data: mapLowStockRows(rows)
   };
 }

@@ -3,6 +3,7 @@
   import { enhance } from '$app/forms';
   import { browser } from '$app/environment';
   import { onDestroy, onMount } from 'svelte';
+  import { loadHtml5Qrcode } from '$lib/client/qrcode-loader.js';
 
   export let data;
   export let form;
@@ -94,7 +95,7 @@
   let drugCodeInput;
   let drugCameraBox;
   let drugCameraEnabled = false;
-  let drugCameraApiReady = false;
+  let drugCameraLoading = false;
   let drugCameraError = '';
   let drugScannerInstance = null;
   let drugCodeBound = false;
@@ -102,29 +103,6 @@
 
   onMount(() => {
     darkMode = document.documentElement.getAttribute('data-theme') === 'dark' || localStorage.getItem('tw_theme') === 'dark';
-    if (!browser) return;
-
-    drugCameraApiReady = typeof window.Html5Qrcode !== 'undefined';
-    if (!drugCameraApiReady) {
-      const existing = document.querySelector('script[data-html5-qrcode]');
-      if (!existing) {
-        const script = document.createElement('script');
-        script.src = 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';
-        script.async = true;
-        script.dataset.html5Qrcode = 'true';
-        script.onload = () => {
-          drugCameraApiReady = true;
-        };
-        script.onerror = () => {
-          drugCameraError = 'โหลดตัวสแกนกล้องไม่สำเร็จ';
-        };
-        document.head.appendChild(script);
-      } else {
-        existing.addEventListener('load', () => {
-          drugCameraApiReady = true;
-        });
-      }
-    }
   });
 
   const historyFilters = [
@@ -377,7 +355,7 @@
   }
 
   async function toggleDrugCamera() {
-    if (!browser) return;
+    if (!browser || drugCameraLoading) return;
 
     drugCameraError = '';
     if (drugCameraEnabled) {
@@ -385,20 +363,16 @@
       return;
     }
 
-    const Html5Qrcode = window.Html5Qrcode;
-    if (!Html5Qrcode) {
-      drugCameraError = 'ไม่พบไลบรารีกล้อง';
-      return;
-    }
     if (!drugCameraBox) {
       drugCameraError = 'ไม่พบกล่องกล้อง';
       return;
     }
 
-    await stopDrugCamera();
-    drugScannerInstance = new Html5Qrcode(drugCameraBox.id, { verbose: false });
-
+    drugCameraLoading = true;
     try {
+      const Html5Qrcode = await loadHtml5Qrcode();
+      await stopDrugCamera();
+      drugScannerInstance = new Html5Qrcode(drugCameraBox.id, { verbose: false });
       await drugScannerInstance.start(
         { facingMode: 'environment' },
         { fps: 12, qrbox: { width: 250, height: 160 }, aspectRatio: 1.3 },
@@ -411,6 +385,8 @@
     } catch (error) {
       drugCameraError = error?.message || 'เปิดกล้องไม่ได้';
       await stopDrugCamera();
+    } finally {
+      drugCameraLoading = false;
     }
   }
 
@@ -935,7 +911,7 @@
                   class="btn-ghost drug-camera-btn"
                   type="button"
                   onclick={toggleDrugCamera}
-                  disabled={!drugCameraApiReady && !drugCameraEnabled}
+                  disabled={drugCameraLoading}
                   aria-label={drugCameraEnabled ? 'ปิดกล้อง' : 'สแกนด้วยกล้อง'}
                 >
                   <i class={`bi ${drugCameraEnabled ? 'bi-x-lg' : 'bi-camera-fill'}`}></i>

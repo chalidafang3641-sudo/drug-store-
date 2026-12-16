@@ -1,10 +1,10 @@
 import { handleApiPayload } from '$lib/server/api.js';
 
 export async function load({ locals }) {
-  const branding = await handleApiPayload({ action: 'branding' }).catch(() => null);
+  const branding = locals.branding ?? (await handleApiPayload({ action: 'branding' }).catch(() => null))?.branding ?? {};
 
   return {
     user: locals.user,
-    branding: branding?.branding ?? {}
+    branding
   };
 }

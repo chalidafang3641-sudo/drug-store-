@@ -10,9 +10,13 @@ export const pool = {
   query(sql, values) {
     return d1.query(sql, values);
   },
+  batch(queries) {
+    return d1.batch(queries);
+  },
   async connect() {
     const query = this.query.bind(this);
-    return { query, release() {} };
+    const batch = this.batch.bind(this);
+    return { query, batch, release() {} };
   },
   async end() {}
 };

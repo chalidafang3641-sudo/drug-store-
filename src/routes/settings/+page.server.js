@@ -49,8 +49,8 @@ const TAB_PERMISSIONS = {
   report: ['view']
 };
 
-async function api(action, token, params = {}) {
-  return handleApiPayload({ action, token, ...params });
+async function api(action, locals, params = {}) {
+  return handleApiPayload({ action, token: locals.token, ...params }, { user: locals.user });
 }
 
 export async function load({ locals, url }) {
@@ -84,14 +84,14 @@ export async function load({ locals, url }) {
   const needsSelectedItems = tab === 'audit' && selectedLocationId && stockAccess;
 
   const [locations, history, config, users, drugs, notification, selectedItems] = await Promise.all([
-    needsLocations ? api('getLocations', locals.token) : Promise.resolve({ status: 'skipped', data: [] }),
-    needsHistory ? api('getHistory', locals.token, { type: historyType, limit: 80 }) : Promise.resolve({ status: 'skipped', data: [] }),
-    needsConfig ? api('getConfig', locals.token) : Promise.resolve({ status: 'skipped' }),
-    needsUsers ? api('getUsers', locals.token) : Promise.resolve({ status: 'skipped', data: [] }),
-    needsDrugs ? api('getDrugs', locals.token, { q: tab === 'drugs' ? drugSearch : '' }) : Promise.resolve({ status: 'skipped', data: [] }),
-    needsNotification ? api('getNotifyConfig', locals.token) : Promise.resolve({ status: 'skipped' }),
+    needsLocations ? api('getLocations', locals) : Promise.resolve({ status: 'skipped', data: [] }),
+    needsHistory ? api('getHistory', locals, { type: historyType, limit: 80 }) : Promise.resolve({ status: 'skipped', data: [] }),
+    needsConfig ? api('getConfig', locals) : Promise.resolve({ status: 'skipped' }),
+    needsUsers ? api('getUsers', locals) : Promise.resolve({ status: 'skipped', data: [] }),
+    needsDrugs ? api('getDrugs', locals, { q: tab === 'drugs' ? drugSearch : '' }) : Promise.resolve({ status: 'skipped', data: [] }),
+    needsNotification ? api('getNotifyConfig', locals) : Promise.resolve({ status: 'skipped' }),
     needsSelectedItems
-      ? api('getLocationItems', locals.token, { location_id: selectedLocationId })
+      ? api('getLocationItems', locals, { location_id: selectedLocationId })
       : Promise.resolve({ status: 'skipped', data: [] })
   ]);
 
@@ -146,9 +146,11 @@ export async function load({ locals, url }) {
     selectedUser,
     selectedItems: selectedItems.status === 'success' ? selectedItems.data || [] : [],
     history: history.status === 'success' ? history.data || [] : [],
-    reportThresholds: tab === 'report' ? (await pool.query(
-      'SELECT expiry_critical_days AS critical, expiry_high_days AS high, expiry_medium_days AS medium FROM app_config WHERE id = TRUE'
-    )).rows[0] : null,
+    reportThresholds: tab === 'report'
+      ? (locals.branding?.thresholds ?? (await pool.query(
+          'SELECT expiry_critical_days AS critical, expiry_high_days AS high, expiry_medium_days AS medium FROM app_config WHERE id = TRUE'
+        )).rows[0])
+      : null,
     config: config.status === 'success' ? config.config : null,
     notification: notification.status === 'success' ? notification.notification : null,
     notificationSchedule: notification.status === 'success' ? notification.schedule : null,
@@ -174,7 +176,7 @@ export const actions = {
       return fail(400, { message: 'ยืนยันรหัสผ่านใหม่ไม่ตรงกัน' });
     }
 
-    const result = await api('changePassword', locals.token, payload);
+    const result = await api('changePassword', locals, payload);
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'เปลี่ยนรหัสผ่านไม่สำเร็จ' });
     }
@@ -185,7 +187,7 @@ export const actions = {
     requirePermission(locals, ['*']);
 
     const form = await request.formData();
-    const result = await api('saveConfig', locals.token, {
+    const result = await api('saveConfig', locals, {
       config: { display_be: form.get('display_be') === 'on' }
     });
 
@@ -214,7 +216,7 @@ export const actions = {
     const bytes = Buffer.from(await file.arrayBuffer());
     const rawBase64 = bytes.toString('base64');
     const base64 = file.type ? `data:${file.type};base64,${rawBase64}` : rawBase64;
-    const result = await api('uploadLogo', locals.token, {
+    const result = await api('uploadLogo', locals, {
       base64,
       filename: file.name || ''
     });
@@ -229,7 +231,7 @@ export const actions = {
   removeLogo: async ({ locals }) => {
     requirePermission(locals, ['*']);
 
-    const result = await api('removeLogo', locals.token);
+    const result = await api('removeLogo', locals);
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ลบโลโก้ไม่สำเร็จ' });
     }
@@ -242,7 +244,7 @@ export const actions = {
 
     const form = await request.formData();
     const enabled = form.has('value');
-    const result = await api('setRequireLot', locals.token, {
+    const result = await api('setRequireLot', locals, {
       id: String(form.get('id') || ''),
       value: enabled
     });
@@ -268,7 +270,7 @@ export const actions = {
       }
     };
 
-    const result = await api('saveConfig', locals.token, { config: payload });
+    const result = await api('saveConfig', locals, { config: payload });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'บันทึกการตั้งค่าไม่สำเร็จ' });
     }
@@ -292,7 +294,7 @@ export const actions = {
     if (!payload.id) delete payload.id;
     if (!payload.password) delete payload.password;
 
-    const result = await api('saveUser', locals.token, { user: payload });
+    const result = await api('saveUser', locals, { user: payload });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'บันทึกผู้ใช้ไม่สำเร็จ' });
     }
@@ -304,7 +306,7 @@ export const actions = {
 
     const form = await request.formData();
     const id = String(form.get('id') || '');
-    const result = await api('deleteUser', locals.token, { id });
+    const result = await api('deleteUser', locals, { id });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ลบผู้ใช้ไม่สำเร็จ' });
     }
@@ -329,7 +331,7 @@ export const actions = {
       clear_line_token: form.get('clear_line_token') === 'on'
     };
 
-    const result = await api('saveNotifyConfig', locals.token, { notification: payload });
+    const result = await api('saveNotifyConfig', locals, { notification: payload });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'บันทึกการแจ้งเตือนไม่สำเร็จ' });
     }
@@ -342,7 +344,7 @@ export const actions = {
     const form = await request.formData();
     const channel = String(form.get('channel') || '');
     if (!['line', 'telegram'].includes(channel)) return fail(400, { message: 'ช่องทางไม่ถูกต้อง' });
-    const result = await api('testNotification', locals.token, { channel });
+    const result = await api('testNotification', locals, { channel });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ส่งข้อความทดสอบไม่สำเร็จ' });
     }
@@ -363,7 +365,7 @@ export const actions = {
       return fail(400, { message: 'กรุณาเลือกรายการและจำนวนตรวจนับให้ถูกต้อง' });
     }
 
-    const result = await api('adjustItem', locals.token, payload);
+    const result = await api('adjustItem', locals, payload);
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'บันทึกตรวจนับไม่สำเร็จ' });
     }
@@ -387,7 +389,7 @@ export const actions = {
     if (!payload.id) delete payload.id;
     const saveMode = String(form.get('save_mode') || 'manual').trim();
 
-    const result = await api('saveLocation', locals.token, { location: payload });
+    const result = await api('saveLocation', locals, { location: payload });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'บันทึกสถานที่ไม่สำเร็จ' });
     }
@@ -402,7 +404,7 @@ export const actions = {
 
     const form = await request.formData();
     const redirectTo = form.get('redirect_to');
-    const result = await api('deleteLocation', locals.token, { id: String(form.get('id') || '') });
+    const result = await api('deleteLocation', locals, { id: String(form.get('id') || '') });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ลบสถานที่ไม่สำเร็จ' });
     }
@@ -414,7 +416,7 @@ export const actions = {
 
     const form = await request.formData();
     const redirectTo = form.get('redirect_to');
-    const result = await api('setDefaultReceive', locals.token, { id: String(form.get('id') || '') });
+    const result = await api('setDefaultReceive', locals, { id: String(form.get('id') || '') });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ตั้งจุดรับเข้าไม่สำเร็จ' });
     }
@@ -431,7 +433,7 @@ export const actions = {
       .filter(Boolean);
     const redirectTo = form.get('redirect_to');
 
-    const result = await api('reorderLocations', locals.token, { ids });
+    const result = await api('reorderLocations', locals, { ids });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'จัดลำดับสถานที่ไม่สำเร็จ' });
     }
@@ -457,7 +459,7 @@ export const actions = {
     if (!payload.id) delete payload.id;
     const redirectTo = form.get('redirect_to');
 
-    const result = await api('saveDrug', locals.token, { drug: payload });
+    const result = await api('saveDrug', locals, { drug: payload });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'บันทึกรายการยาไม่สำเร็จ' });
     }
@@ -469,7 +471,7 @@ export const actions = {
 
     const form = await request.formData();
     const redirectTo = form.get('redirect_to');
-    const result = await api('deleteDrug', locals.token, { id: String(form.get('id') || '') });
+    const result = await api('deleteDrug', locals, { id: String(form.get('id') || '') });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ลบรายการยาไม่สำเร็จ' });
     }
@@ -497,7 +499,7 @@ export const actions = {
     const bytes = Buffer.from(await file.arrayBuffer());
     const rawBase64 = bytes.toString('base64');
     const base64 = file.type ? `data:${file.type};base64,${rawBase64}` : rawBase64;
-    const result = await api('uploadImage', locals.token, {
+    const result = await api('uploadImage', locals, {
       base64,
       filename: file.name || ''
     });
@@ -536,7 +538,7 @@ export const actions = {
       payload.to = '';
     }
 
-    const result = await api('exportData', locals.token, payload);
+    const result = await api('exportData', locals, payload);
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ส่งออกข้อมูลไม่สำเร็จ' });
     }

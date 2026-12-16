@@ -6,14 +6,16 @@ export async function load({ locals, url }) {
   requirePermission(locals, ['view']);
 
   const selectedLocationId = String(url.searchParams.get('location_id') || '').trim();
-  const stock = await handleApiPayload({ action: 'getLocationStock', token: locals.token });
-  const items = selectedLocationId
-    ? await handleApiPayload({
-        action: 'getLocationItems',
-        token: locals.token,
-        location_id: selectedLocationId
-      })
-    : { status: 'success', data: [] };
+  const ctx = { user: locals.user };
+  const [stock, items] = await Promise.all([
+    handleApiPayload({ action: 'getLocationStock', token: locals.token }, ctx),
+    selectedLocationId
+      ? handleApiPayload(
+          { action: 'getLocationItems', token: locals.token, location_id: selectedLocationId },
+          ctx
+        )
+      : Promise.resolve({ status: 'success', data: [] })
+  ]);
 
   if (stock.status !== 'success' || items.status !== 'success') {
     redirect(303, '/login');
@@ -53,7 +55,7 @@ export const actions = {
       return fail(400, { message: 'กรุณาเลือกรายการและจำนวนตัดจ่ายให้ถูกต้อง', item_id: payload.item_id });
     }
 
-    const result = await handleApiPayload(payload);
+    const result = await handleApiPayload(payload, { user: locals.user });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ตัดจ่ายไม่สำเร็จ', item_id: payload.item_id });
     }

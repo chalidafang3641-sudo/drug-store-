@@ -6,10 +6,12 @@ export async function load({ locals, url }) {
   requirePermission(locals, ['receive']);
 
   const q = String(url.searchParams.get('q') || '').trim();
-  const [drugs, locations, recent] = await Promise.all([
-    handleApiPayload({ action: 'getDrugs', token: locals.token }),
-    handleApiPayload({ action: 'getLocations', token: locals.token }),
-    handleApiPayload({ action: 'recentReceives', token: locals.token, limit: 15 })
+  const ctx = { user: locals.user };
+  const [drugs, locations, recent, foundByCode] = await Promise.all([
+    handleApiPayload({ action: 'getDrugs', token: locals.token }, ctx),
+    handleApiPayload({ action: 'getLocations', token: locals.token }, ctx),
+    handleApiPayload({ action: 'recentReceives', token: locals.token, limit: 15 }, ctx),
+    q ? handleApiPayload({ action: 'findDrugByCode', token: locals.token, code: q }, ctx) : Promise.resolve({ status: 'skipped' })
   ]);
 
   if (drugs.status !== 'success' || locations.status !== 'success') {
@@ -19,9 +21,6 @@ export async function load({ locals, url }) {
   const locationList = locations.data || [];
   const defaultLocation = locationList.find((location) => location.is_default_receive) || locationList[0] || null;
   const drugList = drugs.data || [];
-  const foundByCode = q
-    ? await handleApiPayload({ action: 'findDrugByCode', token: locals.token, code: q })
-    : { status: 'skipped' };
   const selectedDrugId = foundByCode.status === 'success' && foundByCode.drug ? foundByCode.drug.id : '';
   const filteredDrugs = q && !selectedDrugId
     ? drugList.filter((drug) => {
@@ -68,7 +67,7 @@ export const actions = {
       return fail(400, { message: 'กรุณากรอกข้อมูลรับเข้าให้ครบ', values: sticky });
     }
 
-    const result = await handleApiPayload(payload);
+    const result = await handleApiPayload(payload, { user: locals.user });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'บันทึกรับเข้าไม่สำเร็จ', values: sticky });
     }

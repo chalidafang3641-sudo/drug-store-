@@ -435,6 +435,35 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     assert.equal(imageEvent.locals.user, null);
     assert.equal(imageRes.headers.get('cache-control'), 'public, max-age=86400');
 
+    // 11. Optimization safety: hooks preloads branding + dashboardConfig in single batch, and HTTP /api ignores payload.user
+    const dashDataEvent = {
+      url: new URL('https://drugstore-ly.devkub.com/dashboard/data'),
+      locals: {},
+      cookies: { get: () => 'tok_admin2', delete: () => {} }
+    };
+    await hooksHandle({
+      event: dashDataEvent,
+      resolve: async () => new Response('{}', { headers: { 'content-type': 'application/json' } })
+    });
+    assert.equal(dashDataEvent.locals.user.username, 'admin');
+    assert.equal(dashDataEvent.locals.branding, null);
+    assert.equal(dashDataEvent.locals.dashboardConfig.expiry_critical_days, 35);
+
+    const spoofAttempt = await apiPost({
+      request: new Request('http://localhost/api', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'getUsers',
+          token: 'invalid_token',
+          user: { username: 'admin', permissions: ['*'] }
+        })
+      })
+    });
+    const spoofBody = await spoofAttempt.json();
+    assert.equal(spoofBody.status, 'error');
+    assert.equal(spoofBody.code, 'AUTH');
+
     await hooksHandle({
       event: {
         url: new URL('https://drugstore-ly.devkub.com/dashboard'),

@@ -8,8 +8,13 @@ export const ROLES = {
   staff: { name: 'เจ้าหน้าที่', permissions: ['receive', 'view'] }
 };
 
-export async function guard(payload, perms, fn) {
-  const user = await getSessionUser(payload.token);
+export const SESSION_USER_SQL = `SELECT u.id, u.code_id, u.username, u.role, u.name, u.permissions, u.active
+     FROM sessions s
+     JOIN app_users u ON u.id = s.user_id
+     WHERE s.code_id = $1 AND s.expires_at > now()`;
+
+export async function guard(payload, perms, fn, context = {}) {
+  const user = context?.user ?? await getSessionUser(payload.token);
   if (!user) return { status: 'error', code: 'AUTH', message: 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่' };
   if (!hasPerm(user, perms)) return { status: 'error', message: 'ไม่มีสิทธิ์ใช้งานส่วนนี้' };
   return fn(user);
@@ -59,12 +64,6 @@ export async function apiLogout(token) {
 
 export async function getSessionUser(token) {
   if (!token) return null;
-  const { rows } = await pool.query(
-    `SELECT u.id, u.code_id, u.username, u.role, u.name, u.permissions, u.active
-     FROM sessions s
-     JOIN app_users u ON u.id = s.user_id
-     WHERE s.code_id = $1 AND s.expires_at > now()`,
-    [token]
-  );
+  const { rows } = await pool.query(SESSION_USER_SQL, [token]);
   return rows[0] && rows[0].active ? rows[0] : null;
 }

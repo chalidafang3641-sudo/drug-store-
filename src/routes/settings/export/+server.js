@@ -31,7 +31,7 @@ export async function GET({ locals, url }) {
     kind,
     from: kind === 'stock' ? '' : url.searchParams.get('from') || '',
     to: kind === 'stock' ? '' : url.searchParams.get('to') || ''
-  });
+  }, { user: locals.user });
 
   if (result.status !== 'success') {
     return new Response(result.message || 'Export failed', {

@@ -7,12 +7,18 @@ import { saveUpload } from '../src/lib/server/api-helpers.js';
 
 function createMockD1(handler) {
   const calls = [];
+  const batchCalls = [];
   return {
     calls,
+    batchCalls,
     prepare(sql) {
       return {
+        sql,
+        params: [],
         bind(...params) {
           return {
+            sql,
+            params,
             async all() {
               calls.push({ sql, params });
               return handler(sql, params);
@@ -24,6 +30,10 @@ function createMockD1(handler) {
           return handler(sql, []);
         }
       };
+    },
+    async batch(statements) {
+      batchCalls.push(statements.length);
+      return Promise.all(statements.map((stmt) => stmt.all()));
     }
   };
 }
@@ -54,6 +64,15 @@ test('Cloudflare D1 binding executes queries directly with boolean and JSON coer
     const { rowCount } = await pool.query('UPDATE drugs SET active = FALSE WHERE id = 1');
     assert.equal(rowCount, 1);
     assert.deepEqual(db.calls[1].params, []);
+
+    const [batchUsers, batchUpdate] = await pool.batch([
+      ['SELECT * FROM app_users WHERE username = $1', ['batched']],
+      ['UPDATE drugs SET active = TRUE WHERE id = $1', [1]]
+    ]);
+    assert.deepEqual(db.batchCalls, [2]);
+    assert.equal(batchUsers.rows[0].username, 'batched');
+    assert.equal(batchUsers.rows[0].active, true);
+    assert.equal(batchUpdate.rowCount, 1);
   } finally {
     resetPlatform();
   }

@@ -1,7 +1,8 @@
 <script>
   import { enhance } from '$app/forms';
   import { browser } from '$app/environment';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy } from 'svelte';
+  import { loadHtml5Qrcode } from '$lib/client/qrcode-loader.js';
 
   export let data;
   export let form;
@@ -12,7 +13,7 @@
   let qtyInput;
   let cameraBox;
   let cameraEnabled = false;
-  let cameraApiReady = false;
+  let cameraLoading = false;
   let cameraError = '';
   let scannerInstance = null;
   let searchBound = false;
@@ -168,7 +169,7 @@
   }
 
   async function toggleCamera() {
-    if (!browser) return;
+    if (!browser || cameraLoading) return;
 
     cameraError = '';
     if (cameraEnabled) {
@@ -176,20 +177,16 @@
       return;
     }
 
-    const Html5Qrcode = window.Html5Qrcode;
-    if (!Html5Qrcode) {
-      cameraError = 'ไม่พบไลบรารีกล้อง';
-      return;
-    }
     if (!cameraBox) {
       cameraError = 'ไม่พบกล่องกล้อง';
       return;
     }
 
-    await stopCamera();
-    scannerInstance = new Html5Qrcode(cameraBox.id, { verbose: false });
-
+    cameraLoading = true;
     try {
+      const Html5Qrcode = await loadHtml5Qrcode();
+      await stopCamera();
+      scannerInstance = new Html5Qrcode(cameraBox.id, { verbose: false });
       await scannerInstance.start(
         { facingMode: 'environment' },
         { fps: 12, qrbox: { width: 250, height: 160 }, aspectRatio: 1.3 },
@@ -202,6 +199,8 @@
     } catch (error) {
       cameraError = error?.message || 'เปิดกล้องไม่ได้';
       await stopCamera();
+    } finally {
+      cameraLoading = false;
     }
   }
 
@@ -219,32 +218,6 @@
       }
     };
   }
-
-  onMount(() => {
-    if (!browser) return;
-
-    cameraApiReady = typeof window.Html5Qrcode !== 'undefined';
-    if (!cameraApiReady) {
-      const existing = document.querySelector('script[data-html5-qrcode]');
-      if (!existing) {
-        const script = document.createElement('script');
-        script.src = 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';
-        script.async = true;
-        script.dataset.html5Qrcode = 'true';
-        script.onload = () => {
-          cameraApiReady = true;
-        };
-        script.onerror = () => {
-          cameraError = 'โหลดตัวสแกนกล้องไม่สำเร็จ';
-        };
-        document.head.appendChild(script);
-      } else {
-        existing.addEventListener('load', () => {
-          cameraApiReady = true;
-        });
-      }
-    }
-  });
 
   $: if (searchInput && !searchBound) {
     bindScannerInput(searchInput, (code) => {
@@ -309,10 +282,10 @@
         class="btn-ghost camera-button"
         type="button"
         onclick={toggleCamera}
-        disabled={!cameraApiReady && !cameraEnabled}
+        disabled={cameraLoading}
       >
         <i class={`bi ${cameraEnabled ? 'bi-x-lg' : 'bi-camera-fill'}`}></i>
-        <span>{cameraEnabled ? 'ปิดกล้อง' : 'สแกนด้วยกล้อง'}</span>
+        <span>{cameraLoading ? 'กำลังเปิดกล้อง...' : cameraEnabled ? 'ปิดกล้อง' : 'สแกนด้วยกล้อง'}</span>
       </button>
 
       <div bind:this={cameraBox} id="rCamBox" class:cam-active={cameraEnabled} class="cam-box"></div>

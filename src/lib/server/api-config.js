@@ -1,13 +1,13 @@
 import { pool } from './postgres.js';
 import { fileUrl, logError, toIso } from './api-helpers.js';
 
-export async function readConfig() {
-  const { rows } = await pool.query(
-    `SELECT c.*, l.code_id AS default_receive_location_code_id
+export const READ_CONFIG_SQL = `SELECT c.*, l.code_id AS default_receive_location_code_id
      FROM app_config c
      LEFT JOIN locations l ON l.id = c.default_receive_location_id
-     WHERE c.id = TRUE`
-  );
+     WHERE c.id = TRUE`;
+
+export async function readConfig() {
+  const { rows } = await pool.query(READ_CONFIG_SQL);
   return rows[0];
 }
 
@@ -49,22 +49,26 @@ export function configOut(config, includeSecrets = true) {
   return out;
 }
 
+export function brandingFromConfig(config) {
+  return {
+    hospital_name: config.hospital_name,
+    logo_url: config.logo_file_id ? fileUrl(config.logo_file_id) : '',
+    app_name: 'The Watcher',
+    app_version: config.app_version,
+    thresholds: {
+      critical: config.expiry_critical_days,
+      high: config.expiry_high_days,
+      medium: config.expiry_medium_days
+    },
+    display_be: config.display_be
+  };
+}
+
 export async function apiBranding() {
   const config = await readConfig();
   return {
     status: 'success',
-    branding: {
-      hospital_name: config.hospital_name,
-      logo_url: config.logo_file_id ? fileUrl(config.logo_file_id) : '',
-      app_name: 'The Watcher',
-      app_version: config.app_version,
-      thresholds: {
-        critical: config.expiry_critical_days,
-        high: config.expiry_high_days,
-        medium: config.expiry_medium_days
-      },
-      display_be: config.display_be
-    }
+    branding: brandingFromConfig(config)
   };
 }
 

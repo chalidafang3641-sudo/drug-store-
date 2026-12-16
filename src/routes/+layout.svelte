@@ -1,4 +1,5 @@
 <script>
+  import '$lib/styles/app.css';
   import { browser } from '$app/environment';
   import { navigating, page } from '$app/stores';
   import { onDestroy } from 'svelte';

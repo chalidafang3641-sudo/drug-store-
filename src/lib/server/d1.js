@@ -23,8 +23,28 @@ function statement(sql, values) {
   return { sql, params };
 }
 
+function normalizeResult(result) {
+  const rows = result.results || [];
+  for (const row of rows) {
+    for (const k of Object.keys(row)) if (booleanColumns.has(k) && row[k] != null) row[k] = Boolean(row[k]);
+    if (typeof row.permissions === 'string') row.permissions = JSON.parse(row.permissions);
+  }
+  return { rows, rowCount: result.meta?.changes ?? 0 };
+}
+
 let local;
 let localFile = '';
+
+async function openLocalSqlite(testFile) {
+  const sqliteMod = 'node:sqlite';
+  const { DatabaseSync } = await import(/* @vite-ignore */ sqliteMod);
+  if (localFile !== testFile) {
+    local?.close();
+    local = new DatabaseSync(testFile);
+    localFile = testFile;
+  }
+  return local;
+}
 
 export const d1 = {
   async query(sql, values = []) {
@@ -38,25 +58,62 @@ export const d1 = {
       result = stmt.params.length ? await prepared.bind(...stmt.params).all() : await prepared.all();
       if (!result?.success) throw new Error('D1 query failed');
     } else if (testFile) {
-      const sqliteMod = 'node:sqlite';
-      const { DatabaseSync } = await import(/* @vite-ignore */ sqliteMod);
-      if (localFile !== testFile) {
-        local?.close();
-        local = new DatabaseSync(testFile);
-        localFile = testFile;
-      }
-      const results = local.prepare(stmt.sql).all(...stmt.params);
-      result = { results, meta: { changes: local.prepare('SELECT changes() AS n').get().n } };
+      const db = await openLocalSqlite(testFile);
+      const results = db.prepare(stmt.sql).all(...stmt.params);
+      result = { results, meta: { changes: db.prepare('SELECT changes() AS n').get().n } };
     } else {
       throw new Error('Missing Cloudflare D1 binding');
     }
 
-    const rows = result.results || [];
-    for (const row of rows) {
-      for (const k of Object.keys(row)) if (booleanColumns.has(k) && row[k] != null) row[k] = Boolean(row[k]);
-      if (typeof row.permissions === 'string') row.permissions = JSON.parse(row.permissions);
-    }
-    return { rows, rowCount: result.meta?.changes ?? 0 };
+    return normalizeResult(result);
   },
-  async connect() { return { query: this.query.bind(this), release() {} }; }
+
+  async batch(queries = []) {
+    if (!queries.length) return [];
+    const statements = queries.map(([sql, values = []]) => statement(sql, values));
+    const binding = d1Binding();
+    const testFile = !isHosted() ? runtimeVar('D1_TEST_FILE') : '';
+
+    if (binding && typeof binding.batch === 'function') {
+      const prepared = statements.map((stmt) => {
+        const p = binding.prepare(stmt.sql);
+        return stmt.params.length ? p.bind(...stmt.params) : p;
+      });
+      const results = await binding.batch(prepared);
+      return results.map((result) => {
+        if (!result?.success) throw new Error('D1 batch query failed');
+        return normalizeResult(result);
+      });
+    }
+
+    if (binding) {
+      const results = await Promise.all(
+        statements.map(async (stmt) => {
+          const p = binding.prepare(stmt.sql);
+          const result = stmt.params.length ? await p.bind(...stmt.params).all() : await p.all();
+          if (!result?.success) throw new Error('D1 query failed');
+          return normalizeResult(result);
+        })
+      );
+      return results;
+    }
+
+    if (testFile) {
+      const db = await openLocalSqlite(testFile);
+      return statements.map((stmt) => {
+        const results = db.prepare(stmt.sql).all(...stmt.params);
+        return normalizeResult({ results, meta: { changes: db.prepare('SELECT changes() AS n').get().n } });
+      });
+    }
+
+    throw new Error('Missing Cloudflare D1 binding');
+  },
+
+  async connect() {
+    return {
+      query: this.query.bind(this),
+      batch: this.batch.bind(this),
+      release() {}
+    };
+  }
 };

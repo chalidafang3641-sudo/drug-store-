@@ -1,5 +1,4 @@
 import { expirySelection } from '$lib/server/expiry-selection.js';
-import writeXlsxFile from 'write-excel-file';
 import { requirePermission } from '$lib/server/permissions.js';
 import { handleApiPayload } from '$lib/server/api.js';
 
@@ -89,7 +88,7 @@ export async function GET({ locals, url }) {
   if (kind === 'stock') {
     const print = url.searchParams.get('print') === 'all';
     const options = print ? {} : { page: url.searchParams.get('page') || 1, size: url.searchParams.get('size') };
-    const result = await handleApiPayload({ action: 'exportData', token: locals.token, kind: 'stock', ...options });
+    const result = await handleApiPayload({ action: 'exportData', token: locals.token, kind: 'stock', ...options }, { user: locals.user });
     if (result.status !== 'success') {
       return new Response(result.message || 'Report failed', { status: 400 });
     }
@@ -137,6 +136,7 @@ export async function GET({ locals, url }) {
   const locations = expiryByLocation(rows.map(mapItem));
   const columns = ['ลำดับ', 'ยา', 'Lot', 'วันหมดอายุ', 'เหลือ (วัน)', 'จำนวน'];
   if (url.searchParams.get('format') === 'xlsx') {
+    const { default: writeXlsxFile } = await import('write-excel-file');
     const heading = value => ({ type: String, value, fontWeight: 'bold', backgroundColor: '#E9F3ED' });
     const sheet = [[heading(hospitalName)], [heading('รายงานยาใกล้หมดอายุ')], columns.map(heading)];
     for (const { name, items } of locations) {

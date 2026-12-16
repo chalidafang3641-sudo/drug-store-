@@ -7,10 +7,11 @@ export async function load({ locals, url }) {
 
   const q = String(url.searchParams.get('q') || '').trim();
   const selectedItemId = String(url.searchParams.get('item_id') || '').trim();
+  const ctx = { user: locals.user };
   const [locations, recent, search] = await Promise.all([
-    handleApiPayload({ action: 'getLocations', token: locals.token }),
-    handleApiPayload({ action: 'recentExchanges', token: locals.token, limit: 15 }),
-    q ? handleApiPayload({ action: 'searchItems', token: locals.token, q }) : Promise.resolve({ status: 'success', data: [] })
+    handleApiPayload({ action: 'getLocations', token: locals.token }, ctx),
+    handleApiPayload({ action: 'recentExchanges', token: locals.token, limit: 15 }, ctx),
+    q ? handleApiPayload({ action: 'searchItems', token: locals.token, q }, ctx) : Promise.resolve({ status: 'success', data: [] })
   ]);
 
   if (locations.status !== 'success') {
@@ -48,7 +49,7 @@ export const actions = {
       return fail(400, { message: 'กรุณาเลือกรายการยา สถานที่ปลายทาง และจำนวนให้ถูกต้อง', values });
     }
 
-    const result = await handleApiPayload(payload);
+    const result = await handleApiPayload(payload, { user: locals.user });
     if (result.status !== 'success') {
       return fail(400, { message: result.message || 'ย้ายยาไม่สำเร็จ', values });
     }

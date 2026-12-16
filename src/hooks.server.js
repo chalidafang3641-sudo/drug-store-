@@ -1,6 +1,9 @@
-import { handleApiPayload } from '$lib/server/api.js';
+import { DASHBOARD_CONFIG_SQL } from '$lib/server/api.js';
+import { publicUser, SESSION_USER_SQL } from '$lib/server/api-auth.js';
+import { brandingFromConfig, READ_CONFIG_SQL } from '$lib/server/api-config.js';
 import { logError } from '$lib/server/api-helpers.js';
 import { bindPlatform } from '$lib/server/platform.js';
+import { pool } from '$lib/server/postgres.js';
 
 function applySecurityHeaders(headers, event) {
   if (!headers.has('x-frame-options')) headers.set('x-frame-options', 'DENY');
@@ -20,23 +23,61 @@ function applySecurityHeaders(headers, event) {
   }
 }
 
+function routeNeedsBranding(pathname) {
+  if (pathname === '/logout' || pathname === '/dashboard/data') return false;
+  if (pathname === '/api' || pathname.startsWith('/api/')) return false;
+  if (pathname.startsWith('/settings/export') || pathname.startsWith('/settings/report') || pathname.startsWith('/settings/audit-report')) return false;
+  return true;
+}
+
 export async function handle({ event, resolve }) {
   bindPlatform(event.platform);
 
+  const pathname = event.url.pathname;
   const token = event.cookies.get('tw_token') || '';
   event.locals.token = token;
   event.locals.user = null;
+  event.locals.branding = null;
+  event.locals.dashboardConfig = null;
 
-  const skipSessionLookup = event.url.pathname === '/logout'
-    || event.url.pathname.startsWith('/api/images/');
+  const needsSession = Boolean(token) && pathname !== '/logout' && !pathname.startsWith('/api/images/');
+  const needsBranding = routeNeedsBranding(pathname);
+  const needsDashboardConfig = pathname === '/dashboard/data' && needsSession;
 
-  if (token && !skipSessionLookup) {
-    const result = await handleApiPayload({ action: 'me', token });
-    if (result?.status === 'success') {
-      event.locals.user = result.user;
-    } else if (result?.code === 'AUTH') {
-      event.cookies.delete('tw_token', { path: '/' });
-      event.locals.token = '';
+  const batch = [];
+  let sessionIdx = -1;
+  let brandingIdx = -1;
+  let dashCfgIdx = -1;
+
+  if (needsSession) {
+    sessionIdx = batch.length;
+    batch.push([SESSION_USER_SQL, [token]]);
+  }
+  if (needsBranding) {
+    brandingIdx = batch.length;
+    batch.push([READ_CONFIG_SQL, []]);
+  }
+  if (needsDashboardConfig) {
+    dashCfgIdx = batch.length;
+    batch.push([DASHBOARD_CONFIG_SQL, []]);
+  }
+
+  if (batch.length) {
+    const results = await pool.batch(batch);
+    if (sessionIdx >= 0) {
+      const row = results[sessionIdx].rows[0];
+      if (row && row.active) {
+        event.locals.user = publicUser(row);
+      } else {
+        event.cookies.delete('tw_token', { path: '/' });
+        event.locals.token = '';
+      }
+    }
+    if (brandingIdx >= 0 && results[brandingIdx].rows[0]) {
+      event.locals.branding = brandingFromConfig(results[brandingIdx].rows[0]);
+    }
+    if (dashCfgIdx >= 0 && results[dashCfgIdx].rows[0]) {
+      event.locals.dashboardConfig = results[dashCfgIdx].rows[0];
     }
   }
 
