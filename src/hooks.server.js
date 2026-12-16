@@ -11,7 +11,11 @@ function applySecurityHeaders(headers, event) {
     headers.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
   }
   const contentType = headers.get('content-type') || '';
-  if (event.locals.user && contentType.includes('text/html') && !headers.has('cache-control')) {
+  if (
+    event.locals.user &&
+    (contentType.includes('text/html') || contentType.includes('application/json')) &&
+    !headers.has('cache-control')
+  ) {
     headers.set('cache-control', 'private, no-store');
   }
 }
@@ -23,7 +27,10 @@ export async function handle({ event, resolve }) {
   event.locals.token = token;
   event.locals.user = null;
 
-  if (token && event.url.pathname !== '/logout') {
+  const skipSessionLookup = event.url.pathname === '/logout'
+    || event.url.pathname.startsWith('/api/images/');
+
+  if (token && !skipSessionLookup) {
     const result = await handleApiPayload({ action: 'me', token });
     if (result?.status === 'success') {
       event.locals.user = result.user;

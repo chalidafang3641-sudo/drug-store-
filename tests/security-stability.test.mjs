@@ -404,6 +404,37 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     assert.match(authRes.headers.get('strict-transport-security'), /max-age=31536000/);
     assert.equal(authRes.headers.get('cache-control'), 'private, no-store');
 
+    const authJsonRes = await hooksHandle({
+      event: {
+        url: new URL('https://drugstore-ly.devkub.com/stock/__data.json'),
+        locals: {},
+        cookies: {
+          get: () => 'tok_admin2',
+          delete: (name) => { hookDeletedCookie = name; }
+        }
+      },
+      resolve: async () => new Response('{}', { headers: { 'content-type': 'application/json' } })
+    });
+    assert.equal(authJsonRes.headers.get('cache-control'), 'private, no-store');
+
+    // /api/images/ skips session lookup so invalid cookie is neither queried nor deleted
+    let imageDeletedCookie = '';
+    const imageEvent = {
+      url: new URL('https://drugstore-ly.devkub.com/api/images/drugstore-images/branding/logo/test.webp'),
+      locals: {},
+      cookies: {
+        get: () => 'sess_invalid_token',
+        delete: (name) => { imageDeletedCookie = name; }
+      }
+    };
+    const imageRes = await hooksHandle({
+      event: imageEvent,
+      resolve: async () => new Response('img', { headers: { 'content-type': 'image/webp', 'cache-control': 'public, max-age=86400' } })
+    });
+    assert.equal(imageDeletedCookie, '');
+    assert.equal(imageEvent.locals.user, null);
+    assert.equal(imageRes.headers.get('cache-control'), 'public, max-age=86400');
+
     await hooksHandle({
       event: {
         url: new URL('https://drugstore-ly.devkub.com/dashboard'),
