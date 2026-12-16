@@ -15,11 +15,13 @@ export function loadHtml5Qrcode() {
         if (window.Html5Qrcode) {
           resolve(window.Html5Qrcode);
         } else {
+          script.remove();
           loaderPromise = null;
           reject(new Error('ไม่พบไลบรารีกล้อง'));
         }
       };
       const onError = () => {
+        script.remove();
         loaderPromise = null;
         reject(new Error('โหลดตัวสแกนกล้องไม่สำเร็จ'));
       };

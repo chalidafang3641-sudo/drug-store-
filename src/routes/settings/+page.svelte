@@ -98,6 +98,7 @@
   let drugCameraLoading = false;
   let drugCameraError = '';
   let drugScannerInstance = null;
+  let drugCameraSession = 0;
   let drugCodeBound = false;
   let drugScanMessage = '';
 
@@ -325,21 +326,22 @@
   }
 
   async function stopDrugCamera() {
-    if (!drugScannerInstance) {
-      drugCameraEnabled = false;
-      return;
-    }
-
-    try {
-      await drugScannerInstance.stop();
-    } catch {}
-
-    try {
-      await drugScannerInstance.clear();
-    } catch {}
-
+    drugCameraSession += 1;
+    const instance = drugScannerInstance;
     drugScannerInstance = null;
     drugCameraEnabled = false;
+    drugCameraLoading = false;
+
+    if (instance) {
+      try {
+        await instance.stop();
+      } catch {}
+
+      try {
+        await instance.clear();
+      } catch {}
+    }
+
     if (drugCameraBox) {
       drugCameraBox.innerHTML = '';
     }
@@ -368,12 +370,15 @@
       return;
     }
 
+    await stopDrugCamera();
+    const session = ++drugCameraSession;
     drugCameraLoading = true;
     try {
       const Html5Qrcode = await loadHtml5Qrcode();
-      await stopDrugCamera();
-      drugScannerInstance = new Html5Qrcode(drugCameraBox.id, { verbose: false });
-      await drugScannerInstance.start(
+      if (session !== drugCameraSession || !drugCameraBox?.isConnected) return;
+      const instance = new Html5Qrcode(drugCameraBox.id, { verbose: false });
+      drugScannerInstance = instance;
+      await instance.start(
         { facingMode: 'environment' },
         { fps: 12, qrbox: { width: 250, height: 160 }, aspectRatio: 1.3 },
         (decodedText) => {
@@ -381,12 +386,20 @@
         },
         () => {}
       );
+      if (session !== drugCameraSession || !drugCameraBox?.isConnected) {
+        await stopDrugCamera();
+        return;
+      }
       drugCameraEnabled = true;
     } catch (error) {
-      drugCameraError = error?.message || 'เปิดกล้องไม่ได้';
+      if (session === drugCameraSession) {
+        drugCameraError = error?.message || 'เปิดกล้องไม่ได้';
+      }
       await stopDrugCamera();
     } finally {
-      drugCameraLoading = false;
+      if (session === drugCameraSession) {
+        drugCameraLoading = false;
+      }
     }
   }
 

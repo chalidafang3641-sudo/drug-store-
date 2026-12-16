@@ -74,7 +74,7 @@ export const d1 = {
     const binding = d1Binding();
     const testFile = !isHosted() ? runtimeVar('D1_TEST_FILE') : '';
 
-    if (binding && typeof binding.batch === 'function') {
+    if (binding) {
       const prepared = statements.map((stmt) => {
         const p = binding.prepare(stmt.sql);
         return stmt.params.length ? p.bind(...stmt.params) : p;
@@ -84,18 +84,6 @@ export const d1 = {
         if (!result?.success) throw new Error('D1 batch query failed');
         return normalizeResult(result);
       });
-    }
-
-    if (binding) {
-      const results = await Promise.all(
-        statements.map(async (stmt) => {
-          const p = binding.prepare(stmt.sql);
-          const result = stmt.params.length ? await p.bind(...stmt.params).all() : await p.all();
-          if (!result?.success) throw new Error('D1 query failed');
-          return normalizeResult(result);
-        })
-      );
-      return results;
     }
 
     if (testFile) {

@@ -40,8 +40,10 @@ export async function handle({ event, resolve }) {
   event.locals.branding = null;
   event.locals.dashboardConfig = null;
 
+  const method = event.request?.method || 'GET';
+  const isReadRequest = method === 'GET' || method === 'HEAD';
   const needsSession = Boolean(token) && pathname !== '/logout' && !pathname.startsWith('/api/images/');
-  const needsBranding = routeNeedsBranding(pathname);
+  const needsBranding = isReadRequest && routeNeedsBranding(pathname);
   const needsDashboardConfig = pathname === '/dashboard/data' && needsSession;
 
   const batch = [];

@@ -16,6 +16,7 @@
   let cameraLoading = false;
   let cameraError = '';
   let scannerInstance = null;
+  let cameraSession = 0;
   let searchBound = false;
   let lotBound = false;
   let listQuery = '';
@@ -139,21 +140,22 @@
   }
 
   async function stopCamera() {
-    if (!scannerInstance) {
-      cameraEnabled = false;
-      return;
-    }
-
-    try {
-      await scannerInstance.stop();
-    } catch {}
-
-    try {
-      await scannerInstance.clear();
-    } catch {}
-
+    cameraSession += 1;
+    const instance = scannerInstance;
     scannerInstance = null;
     cameraEnabled = false;
+    cameraLoading = false;
+
+    if (instance) {
+      try {
+        await instance.stop();
+      } catch {}
+
+      try {
+        await instance.clear();
+      } catch {}
+    }
+
     if (cameraBox) {
       cameraBox.innerHTML = '';
     }
@@ -182,12 +184,15 @@
       return;
     }
 
+    await stopCamera();
+    const session = ++cameraSession;
     cameraLoading = true;
     try {
       const Html5Qrcode = await loadHtml5Qrcode();
-      await stopCamera();
-      scannerInstance = new Html5Qrcode(cameraBox.id, { verbose: false });
-      await scannerInstance.start(
+      if (session !== cameraSession || !cameraBox?.isConnected) return;
+      const instance = new Html5Qrcode(cameraBox.id, { verbose: false });
+      scannerInstance = instance;
+      await instance.start(
         { facingMode: 'environment' },
         { fps: 12, qrbox: { width: 250, height: 160 }, aspectRatio: 1.3 },
         (decodedText) => {
@@ -195,12 +200,20 @@
         },
         () => {}
       );
+      if (session !== cameraSession || !cameraBox?.isConnected) {
+        await stopCamera();
+        return;
+      }
       cameraEnabled = true;
     } catch (error) {
-      cameraError = error?.message || 'เปิดกล้องไม่ได้';
+      if (session === cameraSession) {
+        cameraError = error?.message || 'เปิดกล้องไม่ได้';
+      }
       await stopCamera();
     } finally {
-      cameraLoading = false;
+      if (session === cameraSession) {
+        cameraLoading = false;
+      }
     }
   }
 

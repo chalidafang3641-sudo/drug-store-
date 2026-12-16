@@ -449,6 +449,18 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     assert.equal(dashDataEvent.locals.branding, null);
     assert.equal(dashDataEvent.locals.dashboardConfig.expiry_critical_days, 35);
 
+    const postLoginEvent = {
+      request: new Request('https://drugstore-ly.devkub.com/login', { method: 'POST' }),
+      url: new URL('https://drugstore-ly.devkub.com/login'),
+      locals: {},
+      cookies: { get: () => '', delete: () => {} }
+    };
+    await hooksHandle({
+      event: postLoginEvent,
+      resolve: async () => new Response(null, { status: 303, headers: { location: '/dashboard' } })
+    });
+    assert.equal(postLoginEvent.locals.branding, null);
+
     const spoofAttempt = await apiPost({
       request: new Request('http://localhost/api', {
         method: 'POST',
