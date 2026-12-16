@@ -445,14 +445,24 @@ async function apiDisposeItem(p, user) {
   return moveStock(p, user, 'dispose');
 }
 
-async function reduceStockD1(p,user,kind) {
-  const qty=Number(kind==='adjust' ? p.actual_qty : p.qty);
-  const reason=kind==='adjust' ? 'ตรวจนับ' : String(p.reason || '').trim() || 'อื่นๆ';
-  if (!Number.isSafeInteger(qty) || qty<0) return {status:'error',message:'จำนวนไม่ถูกต้อง'};
+async function reduceStockD1(p, user, kind) {
+  const qty = Number(kind === 'adjust' ? p.actual_qty : p.qty);
+  const reason = kind === 'adjust' ? 'ตรวจนับ' : String(p.reason || '').trim() || 'อื่นๆ';
+  if (!Number.isSafeInteger(qty) || (kind === 'dispose' ? qty <= 0 : qty < 0)) {
+    return { status: 'error', message: 'จำนวนไม่ถูกต้อง' };
+  }
   try {
-    await pool.query('INSERT INTO stock_reductions(command_id,kind,item_code,qty,reason,note,actor) VALUES(lower(hex(randomblob(16))),$1,$2,$3,$4,$5,$6)',[kind,p.item_id,qty,reason,String(p.note || '').trim(),user.username]);
-    return {status:'success',message:'บันทึกแล้ว'};
-  } catch { return {status:'error',message:'บันทึกไม่สำเร็จ ตรวจสอบรายการและจำนวน'}; }
+    await pool.query(
+      'INSERT INTO stock_reductions(command_id,kind,item_code,qty,reason,note,actor) VALUES(lower(hex(randomblob(16))),$1,$2,$3,$4,$5,$6)',
+      [kind, p.item_id, qty, reason, String(p.note || '').trim(), user.username]
+    );
+    return { status: 'success', message: 'บันทึกแล้ว' };
+  } catch (err) {
+    if (!/invalid quantity or stock/i.test(String(err?.message || ''))) {
+      await logError(kind, err);
+    }
+    return { status: 'error', message: 'บันทึกไม่สำเร็จ ตรวจสอบรายการและจำนวน' };
+  }
 }
 
 async function apiAdjustItem(p, user) {
@@ -472,7 +482,10 @@ async function moveStock(p, user, type) {
         [p.item_id, p.to_location_id, qty, user.username]
       );
       return { status: 'success', message: 'ย้ายสต็อกแล้ว' };
-    } catch {
+    } catch (err) {
+      if (!/invalid transfer/i.test(String(err?.message || ''))) {
+        await logError('exchange', err);
+      }
       return { status: 'error', message: 'โอนไม่สำเร็จ ตรวจสอบจำนวนและสถานที่ปลายทาง' };
     }
   }

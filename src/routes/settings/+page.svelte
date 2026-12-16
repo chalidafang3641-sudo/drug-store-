@@ -8,8 +8,17 @@
   export let form;
   let notificationSchedule;
   const expiryPresets = [30, 60, 90, 120];
-  let expiryChoice = expiryPresets.includes(data.notification?.expiry_days ?? 30)
-    ? String(data.notification?.expiry_days ?? 30) : 'custom';
+  let lastSyncedNotifyDays;
+  let expiryChoice = '30';
+  $: {
+    const serverDays = data.notification?.expiry_days;
+    if (serverDays !== undefined && serverDays !== lastSyncedNotifyDays) {
+      lastSyncedNotifyDays = serverDays;
+      expiryChoice = expiryPresets.includes(serverDays) ? String(serverDays) : 'custom';
+    } else if (data.notification == null) {
+      lastSyncedNotifyDays = undefined;
+    }
+  }
   $: notificationSchedule = data.notificationSchedule;
   const roleLabels = {
     admin: 'ผู้ดูแลระบบ',
@@ -415,15 +424,25 @@
 
   let savingNotification = false;
 
-  function enhanceNotificationSave({ cancel }) {
+  function enhanceNotificationSave({ cancel, formElement }) {
     if (savingNotification) {
       cancel();
       return;
     }
     savingNotification = true;
-    return async ({ update }) => {
+    return async ({ result, update }) => {
       try {
         await update({ reset: false });
+        if (result.type === 'redirect' || result.type === 'success') {
+          for (const name of ['telegram_bot_token', 'line_token']) {
+            const input = formElement.querySelector(`input[name="${name}"]`);
+            if (input instanceof HTMLInputElement) input.value = '';
+          }
+          for (const name of ['clear_telegram_token', 'clear_line_token']) {
+            const box = formElement.querySelector(`input[name="${name}"]`);
+            if (box instanceof HTMLInputElement) box.checked = false;
+          }
+        }
       } finally {
         savingNotification = false;
       }
@@ -573,10 +592,12 @@
       {/each}
     </section>
 
-    <a class="btn-line logout-link" href="/logout">
-      <i class="bi bi-box-arrow-right"></i>
-      <span>ออกจากระบบ</span>
-    </a>
+    <form class="logout-form" method="POST" action="/logout">
+      <button class="btn-line logout-link" type="submit">
+        <i class="bi bi-box-arrow-right"></i>
+        <span>ออกจากระบบ</span>
+      </button>
+    </form>
   {:else if data.tab === 'account'}
     <section class="panel">
       <div class="page-sub">ข้อมูลบัญชีและการเปลี่ยนรหัสผ่าน</div>
@@ -1850,12 +1871,16 @@
     margin-top: 12px;
   }
 
+  .logout-form {
+    margin-top: 22px;
+  }
+
   .logout-link {
+    width: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
-    margin-top: 22px;
     text-decoration: none;
   }
 

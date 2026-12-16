@@ -209,10 +209,12 @@
           <strong>{data.user?.name || data.user?.username || 'ผู้ใช้'}</strong>
           <span>{userMeta(data.user)}</span>
         </a>
-        <a class="nav-logout" href="/logout">
-          <i class="bi bi-box-arrow-right"></i>
-          <span>ออกจากระบบ</span>
-        </a>
+        <form class="nav-logout-form" method="POST" action="/logout">
+          <button class="nav-logout" type="submit">
+            <i class="bi bi-box-arrow-right"></i>
+            <span>ออกจากระบบ</span>
+          </button>
+        </form>
       </div>
     </nav>
   </div>
@@ -238,6 +240,20 @@
   #bottomNav a,
   #appHeader a {
     text-decoration: none;
+  }
+
+  .nav-logout-form {
+    margin: 0;
+  }
+
+  .nav-logout-form .nav-logout {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: left;
   }
 
   #view :global(main.dashboard-shell),

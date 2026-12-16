@@ -38,8 +38,11 @@
   function enhanceExchange() {
     exchangeSubmitting = true;
 
-    return async ({ update }) => {
+    return async ({ result, update }) => {
       await update();
+      if (result.type === 'redirect') {
+        selectedItemId = '';
+      }
       exchangeSubmitting = false;
     };
   }

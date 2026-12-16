@@ -100,11 +100,6 @@ export function mapItem(it) {
   };
 }
 
-export async function mapItemWithNames(it, client = pool) {
-  const { rows } = await client.query(itemSelectSql('i.id = $1'), [it.id]);
-  return rows[0] ? mapItem(rows[0]) : mapItem({ ...it, drug_name: '', location_name: '' });
-}
-
 export function mapTransaction(t) {
   return {
     id: t.code_id,
@@ -208,11 +203,6 @@ export async function logError(whereName, err) {
   } catch {
     // Avoid recursive failures while reporting errors.
   }
-}
-
-export async function rollbackResult(client, result) {
-  await client.query('ROLLBACK');
-  return result;
 }
 
 function extensionFor(filename, mime) {

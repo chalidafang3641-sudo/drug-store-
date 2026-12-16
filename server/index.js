@@ -1,9 +1,7 @@
 import 'dotenv/config';
 import dotenv from 'dotenv';
-import cors from 'cors';
 import express from 'express';
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { Readable } from 'node:stream';
 import { serveBlobImage } from '../src/lib/server/blob-storage.js';
 import { logError } from '../src/lib/server/api-helpers.js';
@@ -11,17 +9,15 @@ import { PORT, PUBLIC_BASE_URL } from '../src/lib/server/api-runtime.js';
 import { handleApiPayload } from '../src/lib/server/api.js';
 
 dotenv.config({ path: '.env.local', override: true, quiet: true });
-const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const uploadDir = path.join(rootDir, 'uploads');
 
 // Local-only Express server. Production routes import ../src/lib/server/api.js directly.
 export * from '../src/lib/server/api.js';
 
+const SAFE_GET_ACTIONS = new Set(['ping', 'branding']);
+const BLOCKED_HTTP_ACTIONS = new Set(['login']);
+
 const app = express();
-app.use(cors());
-app.use(express.text({ type: '*/*', limit: '12mb' }));
-app.use('/uploads', express.static(uploadDir));
-app.use(express.static(rootDir));
+app.use(express.text({ type: '*/*', limit: '8mb' }));
 
 app.get('/api/images/*imagePath', async (req, res, next) => {
   try {
@@ -36,22 +32,29 @@ app.get('/api/images/*imagePath', async (req, res, next) => {
 });
 
 app.post('/api', async (req, res) => {
-  let payload = {};
   try {
-    payload = typeof req.body === 'string' && req.body ? JSON.parse(req.body) : {};
+    const payload = typeof req.body === 'string' && req.body ? JSON.parse(req.body) : {};
+    if (BLOCKED_HTTP_ACTIONS.has(String(payload?.action || ''))) {
+      res.status(405).json({ status: 'error', message: 'กรุณาเข้าสู่ระบบผ่านหน้า /login' });
+      return;
+    }
     res.json(await handleApiPayload(payload));
   } catch (err) {
-    await logError('api', err);
-    res.json({ status: 'error', message: `เกิดข้อผิดพลาด: ${err.message || err}` });
+    await logError('api:local:post', err);
+    res.status(500).json({ status: 'error', message: 'เกิดข้อผิดพลาดในระบบ กรุณาลองใหม่อีกครั้ง' });
   }
 });
 
 app.get('/api', async (req, res) => {
+  if (!SAFE_GET_ACTIONS.has(String(req.query?.action || ''))) {
+    res.status(405).set('Allow', 'POST').json({ status: 'error', message: 'คำสั่งนี้ต้องเรียกผ่าน POST' });
+    return;
+  }
   try {
     res.json(await handleApiPayload(req.query));
   } catch (err) {
-    await logError('api:get', err);
-    res.json({ status: 'error', message: `เกิดข้อผิดพลาด: ${err.message || err}` });
+    await logError('api:local:get', err);
+    res.status(500).json({ status: 'error', message: 'เกิดข้อผิดพลาดในระบบ กรุณาลองใหม่อีกครั้ง' });
   }
 });
 

@@ -212,10 +212,11 @@ export const actions = {
     }
 
     const bytes = Buffer.from(await file.arrayBuffer());
-    const base64 = `data:${file.type || 'image/png'};base64,${bytes.toString('base64')}`;
+    const rawBase64 = bytes.toString('base64');
+    const base64 = file.type ? `data:${file.type};base64,${rawBase64}` : rawBase64;
     const result = await api('uploadLogo', locals.token, {
       base64,
-      filename: file.name || 'hospital-logo.png'
+      filename: file.name || ''
     });
 
     if (result.status !== 'success') {
@@ -494,10 +495,11 @@ export const actions = {
     }
 
     const bytes = Buffer.from(await file.arrayBuffer());
-    const base64 = `data:${file.type || 'image/png'};base64,${bytes.toString('base64')}`;
+    const rawBase64 = bytes.toString('base64');
+    const base64 = file.type ? `data:${file.type};base64,${rawBase64}` : rawBase64;
     const result = await api('uploadImage', locals.token, {
       base64,
-      filename: file.name || 'drug-image.png'
+      filename: file.name || ''
     });
 
     if (result.status !== 'success') {

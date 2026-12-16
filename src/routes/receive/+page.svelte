@@ -208,8 +208,11 @@
   function enhanceReceive() {
     receiveSubmitting = true;
 
-    return async ({ update }) => {
+    return async ({ result, update }) => {
       await update();
+      if (result.type === 'redirect') {
+        selectedDrugId = '';
+      }
       receiveSubmitting = false;
     };
   }

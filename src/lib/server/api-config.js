@@ -104,8 +104,15 @@ export async function apiSaveConfig(patch = {}) {
   if (!next.hospital_name) {
     return { status: 'error', message: 'กรุณากรอกชื่อโรงพยาบาล' };
   }
-  if (!(next.critical > 0 && next.high > next.critical && next.medium > next.high)) {
-    return { status: 'error', message: 'ช่วงเตือนต้องเรียงจากน้อยไปมาก' };
+  if (!(
+    Number.isSafeInteger(next.critical) &&
+    Number.isSafeInteger(next.high) &&
+    Number.isSafeInteger(next.medium) &&
+    next.critical > 0 &&
+    next.high > next.critical &&
+    next.medium > next.high
+  )) {
+    return { status: 'error', message: 'ช่วงเตือนต้องเป็นจำนวนเต็มเรียงจากน้อยไปมาก' };
   }
   try {
     await pool.query(

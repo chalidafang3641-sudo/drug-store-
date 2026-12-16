@@ -155,6 +155,7 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     const { GET: apiGet, POST: apiPost } = await vite.ssrLoadModule('/src/routes/api/+server.js');
     const { GET: exportGet } = await vite.ssrLoadModule('/src/routes/settings/export/+server.js');
     const { GET: runGet, POST: runPost } = await vite.ssrLoadModule('/src/routes/api/notifications/run/+server.js');
+    const { GET: logoutGet, POST: logoutPost } = await vite.ssrLoadModule('/src/routes/logout/+server.js');
     const { actions: settingsActions, load: settingsLoad } = await vite.ssrLoadModule('/src/routes/settings/+page.server.js');
 
     // 1. P0: apiGetNotifyConfig redacts secret tokens while preserving has_* flags
@@ -342,6 +343,44 @@ test('P0/P1 security, D1 stability, Bangkok export timezone, and session pruning
     assert.equal(chgPw.status, 'success');
     const afterChangeSessions = db.prepare('SELECT code_id FROM sessions WHERE user_id = 1').all().map((r) => r.code_id);
     assert.deepEqual(afterChangeSessions, [loginRes.token]);
+
+    // 9. P1/P2: Logout requires POST (405 on GET), integer threshold validation, dispose qty > 0, no image/png MIME fallback
+    assert.equal((await logoutGet()).status, 405);
+    let deletedCookie = '';
+    await assert.rejects(
+      () => logoutPost({
+        cookies: {
+          get: () => loginRes.token,
+          delete: (name) => { deletedCookie = name; }
+        }
+      }),
+      (err) => err?.status === 303 && err?.location === '/login'
+    );
+    assert.equal(deletedCookie, 'tw_token');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE code_id = ?').get(loginRes.token).n, 0);
+
+    // Re-insert admin token for remaining checks
+    db.prepare("INSERT INTO sessions (code_id, user_id, expires_at) VALUES ('tok_admin2', 1, '2099-01-01T00:00:00.000Z')").run();
+    const decimalThresholds = await handleApiPayload({
+      action: 'saveConfig', token: 'tok_admin2',
+      config: { expiry_thresholds: { critical: 35.5, high: 60, medium: 120 } }
+    });
+    assert.equal(decimalThresholds.status, 'error');
+
+    const zeroDispose = await handleApiPayload({
+      action: 'disposeItem', token: 'tok_admin2',
+      item_id: 'item_1', qty: 0, reason: 'หมดอายุ'
+    });
+    assert.equal(zeroDispose.status, 'error');
+
+    const fakeUploadForm = new FormData();
+    fakeUploadForm.set('logo', new File(['not-an-image'], 'payload.txt', { type: '' }));
+    const fakeUploadRes = await settingsActions.uploadLogo({
+      request: new Request('http://localhost/settings?/uploadLogo', { method: 'POST', body: fakeUploadForm }),
+      locals: { user: { permissions: ['*'] }, token: 'tok_admin2' }
+    });
+    assert.equal(fakeUploadRes.status, 400);
+    assert.match(fakeUploadRes.data.message, /รองรับเฉพาะไฟล์รูปภาพ/);
   } finally {
     db.close();
     await vite.close();
